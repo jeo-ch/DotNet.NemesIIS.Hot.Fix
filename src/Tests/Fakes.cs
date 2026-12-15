@@ -137,6 +137,48 @@ namespace DotNet.NemesIIS.Hot.Fix.Tests
         }
     }
 
+    // ---- 假待重启信号读取器 ----
+    public sealed class FakeRebootSignalReader : IRebootSignalReader
+    {
+        public HashSet<string> Keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // 元素格式："keyPath|valueName"
+        public HashSet<string> KeyValues = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        public bool KeyExists(string key) { return Keys.Contains(key); }
+        public bool ValueExists(string key, string value) { return KeyValues.Contains(key + "|" + value); }
+    }
+
+    // ---- 假 KB 安装状态核对器 ----
+    public sealed class FakeKbChecker : IKbInstalledChecker
+    {
+        public HashSet<string> Installed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        public Dictionary<string, DateTime> Dates = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+        /// <summary>为真时模拟 WUA 不可用（所有查询返回 CheckFailed）。</summary>
+        public bool FailAll;
+
+        public KbCheckResult Check(string kb)
+        {
+            if (FailAll) return new KbCheckResult { State = KbInstallState.CheckFailed };
+            DateTime d;
+            return new KbCheckResult
+            {
+                State = Installed.Contains(kb) ? KbInstallState.Installed : KbInstallState.NotFound,
+                InstalledDateUtc = Dates.TryGetValue(kb, out d) ? d : (DateTime?)null
+            };
+        }
+    }
+
+    // ---- 假配置文件文本读取器 ----
+    public sealed class FakeFileTextReader : IFileTextReader
+    {
+        public Dictionary<string, string> Files = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        public string ReadAllText(string path)
+        {
+            string v;
+            return Files.TryGetValue(path, out v) ? v : null;
+        }
+    }
+
     // ---- 假签名校验：通过反射替换 FixService 内部的 verifier 不现实，
     //     故签名逻辑单独用真实 WinVerifyTrust 对"未签名文件"测试（见 Program）。 ----
 }

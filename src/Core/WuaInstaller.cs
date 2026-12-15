@@ -115,12 +115,12 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
             return result;
         }
 
-        // ---- 后期绑定辅助 ----
-        private static object Invoke(object target, string method, params object[] args)
+        // ---- 后期绑定辅助（internal：供 WuaKbInstalledChecker 等复用） ----
+        internal static object Invoke(object target, string method, params object[] args)
         {
             return target.GetType().InvokeMember(method, BindingFlags.InvokeMethod, null, target, args);
         }
-        private static object Get(object target, string property)
+        internal static object Get(object target, string property)
         {
             return target.GetType().InvokeMember(property, BindingFlags.GetProperty, null, target, null);
         }
@@ -128,11 +128,11 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
         {
             target.GetType().InvokeMember(property, BindingFlags.SetProperty, null, target, new[] { value });
         }
-        private static object Index(object target, int index)
+        internal static object Index(object target, int index)
         {
             return target.GetType().InvokeMember("Item", BindingFlags.GetProperty, null, target, new object[] { index });
         }
-        private static void ReleaseCom(object obj)
+        internal static void ReleaseCom(object obj)
         {
             if (obj != null && Marshal.IsComObject(obj))
             {

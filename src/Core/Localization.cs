@@ -160,9 +160,10 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
                 "本工具做什么\r\n" +
                 "────────────────────────────────────────────────────\r\n" +
                 "1. 检测本机操作系统、已安装的 .NET Framework 分支、IIS/ASP.NET 状态。\r\n" +
-                "2. 以 System.Web.dll / mscorwks.dll 的文件版本为判定依据（注册表 Version 会误判，不可靠）。\r\n" +
+                "2. 以 System.Web.dll / mscorwks.dll 的文件版本为判定依据（x64/x86 双路径与 3.5 双文件交叉核对、取低者为准；注册表 Version 会误判，不可靠）。\r\n" +
                 "3. 按“操作系统 + .NET 版本”动态匹配微软官方 2026-12-08 安全更新（KB 号）。\r\n" +
-                "4. 支持在线下载或离线导入补丁包，校验微软数字签名后静默安装，安装后自动复验。\r\n\r\n" +
+                "4. 支持在线下载或离线导入补丁包，校验微软数字签名后静默安装，安装后自动复验。\r\n" +
+                "5. 检测待重启标志（版本达标但未重启≠已修复）、核对 KB 安装状态、提示同月独立的 IIS 漏洞（如 CVE-2026-105519，已在野利用）。\r\n\r\n" +
                 "★ 修复三原则（务必先读）\r\n" +
                 "────────────────────────────────────────────────────\r\n" +
                 "① 优先用 Windows Update 并更新到最新——把所有补丁打齐。\r\n" +
@@ -187,9 +188,10 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
                 "What this tool does\r\n" +
                 "────────────────────────────────────────────────────\r\n" +
                 "1. Detects the OS, installed .NET Framework branches, and IIS/ASP.NET status.\r\n" +
-                "2. Uses the FILE VERSION of System.Web.dll / mscorwks.dll as the basis for judgment (the registry Version value can mislead).\r\n" +
+                "2. Uses the FILE VERSION of System.Web.dll / mscorwks.dll as the basis for judgment, cross-checked across both x64/x86 pipelines (and both files for 3.5) - the lower version wins (the registry Version value can mislead).\r\n" +
                 "3. Dynamically matches the official Microsoft 2026-12-08 security update (KB number) by OS + .NET version.\r\n" +
-                "4. Supports online download or offline import of the package, verifies the Microsoft signature, installs silently, then re-verifies.\r\n\r\n" +
+                "4. Supports online download or offline import of the package, verifies the Microsoft signature, installs silently, then re-verifies.\r\n" +
+                "5. Detects reboot-pending flags (baseline met but not rebooted is NOT fixed), cross-checks KB installation state, and alerts on same-month independent IIS vulnerabilities (e.g. CVE-2026-105519, exploited in the wild).\r\n\r\n" +
                 "★ Three key principles (read this first)\r\n" +
                 "────────────────────────────────────────────────────\r\n" +
                 "① Prefer Windows Update and update to the latest — apply ALL patches.\r\n" +
@@ -372,7 +374,7 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
             Add("patch.note.26h1", "26H1 上 .NET Framework 3.5 以完整产品更新 (KB5138063) 交付，替换既有版本。", "On 26H1, .NET Framework 3.5 ships as a full product update (KB5138063) that replaces the existing version.");
             Add("patch.note.26h2", "26H2 上 4.8.1 修复基线为 4.8.10011.0（不同于其它 OS 的 4.8.9366.0）。", "On 26H2 the 4.8.1 fixed baseline is 4.8.10011.0 (other OS versions use 4.8.9366.0).");
             Add("patch.note.unknown", "未识别的操作系统，无法确定 KB。请前往官方发布说明按 OS 手工选择更新。", "Unrecognized OS; KB cannot be determined. Consult the official release notes and select the update manually.");
-            Add("patch.note.unsupported", "该 Windows 版本已停止支持，本次官方更新不提供对应补丁，无法自动修复。请升级到受支持的版本（如 Windows 11 24H2/25H2 或 Server 2022/2025）后再运行本工具。", "This Windows version is out of support; the official update provides no matching package, so automatic repair is unavailable. Upgrade to a supported version (e.g. Windows 11 24H2/25H2 or Server 2022/2025), then run this tool again.");
+            Add("patch.note.unsupported", "该 Windows 版本已停止支持，本次官方更新不提供对应补丁，无法自动修复。请升级到受支持的版本（如 Windows 11 24H2/25H2 或 Server 2022/2025）后再运行本工具。\r\n无法立即升级时，官方通告的临时缓解：WAF 拦截异常请求、在网络层收敛 IIS 暴露面、禁用非必要的 ASP.NET 运行时编译（改为预编译部署）。", "This Windows version is out of support; the official update provides no matching package, so automatic repair is unavailable. Upgrade to a supported version (e.g. Windows 11 24H2/25H2 or Server 2022/2025), then run this tool again.\r\nIf you cannot upgrade immediately, the official advisory's temporary mitigations are: WAF blocking of anomalous requests, reducing IIS exposure at the network layer, and disabling unnecessary ASP.NET runtime compilation (precompiled deployment).");
             Add("patch.val.missingBaseline", "缺失修复基线: OS={0} Branch={1}", "Missing fixed baseline: OS={0} Branch={1}");
             Add("patch.val.malformed", "修复基线格式非法: OS={0} Branch={1} Value={2}", "Malformed fixed baseline: OS={0} Branch={1} Value={2}");
             Add("patch.val.noPlan", "无法生成方案: OS={0} Branch={1}", "Could not build a plan: OS={0} Branch={1}");
@@ -424,6 +426,59 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
             Add("wua.unknownTail", "。", ".");
             Add("wua.comFail", "Windows Update 安装失败: ", "Windows Update installation failed: ");
             Add("wua.exception", "Windows Update 安装异常: ", "Windows Update installation error: ");
+
+            // ---------- 重启检测（重启纪律：文件达标 ≠ 修复生效） ----------
+            Add("reboot.signal.cbs", "组件服务等待重启 (CBS RebootPending)", "Component Based Servicing pending reboot (CBS RebootPending)");
+            Add("reboot.signal.wu", "Windows Update 等待重启 (RebootRequired)", "Windows Update reboot required (RebootRequired)");
+            Add("reboot.signal.pfro", "待替换文件等待重启 (PendingFileRenameOperations)", "Pending file rename operations (PendingFileRenameOperations)");
+            Add("report.section.reboot", "【重启状态】", "[Reboot Status]");
+            Add("report.reboot.pending", "  ⚠ 检测到待重启标志——已安装/待安装的更新需重启才会对运行中的进程生效：", "  ⚠ Reboot-pending flags detected - installed or pending updates only take effect for running processes after a restart:");
+            Add("report.reboot.none", "  未检测到待重启标志。", "  No reboot-pending flags detected.");
+            Add("report.conclusion.rebootPending", "  ⚠ 文件版本已达基线，但存在待重启标志：运行中的 w3wp/CLR 仍可能加载旧运行时。请重启后再次复验，在此之前勿视为已修复。", "  ⚠ File versions meet the baseline, but a reboot is pending: running w3wp/CLR processes may still hold the old runtime. Restart and re-verify before considering the fix effective.");
+            Add("ui.overall.safeRebootPending", "✓ 未发现受影响分支（但有待重启标志：请重启后复验确认生效）", "✓ No affected branch detected (reboot pending: restart and re-verify to confirm the fix took effect)");
+            Add("msg.rebootPending", "⚠ 待重启：补丁生效需要重启（w3wp 仍可能加载旧运行时）", "⚠ Reboot pending: a restart is required for the fix to take effect (w3wp may still hold the old runtime)");
+
+            // ---------- KB 安装状态交叉核对（辅助信号） ----------
+            Add("kb.state.installed", "已安装", "Installed");
+            Add("kb.state.notFound", "未在已安装列表中找到", "Not found in the installed-updates list");
+            Add("kb.state.checkFailed", "核对失败（WUA 不可用）", "Check failed (WUA unavailable)");
+            Add("kb.state.notChecked", "未核对", "Not checked");
+            Add("kb.installedOn", "（安装于 {0}）", " (installed on {0})");
+            Add("ui.col.kb", "KB 核对", "KB Check");
+            Add("report.kbCheck", "      KB 核对: ", "      KB check: ");
+            Add("report.kbCheck2", "KB 核对: ", "KB check: ");
+            Add("kb.note.installedButVulnerable", "KB 显示已安装但文件版本未达基线：可能装错包、部分安装或已被后续更新回退，请人工核对并考虑通过 Windows Update 重装。", "The KB shows as installed but the file version is below the baseline: possibly a wrong package, a partial install, or a rollback by a later update. Verify manually and consider reinstalling via Windows Update.");
+            Add("kb.note.safeButNotFound", "文件版本已达基线但 WUA 已安装列表未找到该 KB：可能已被后续累积更新替代（属正常情形），判定以文件版本为准。", "The file version meets the baseline but the KB is absent from the installed-updates list: it may have been superseded by a later cumulative update (normal). The file version remains the basis for judgment.");
+            Add("kb.note.checkFailed", "无法核对 KB 安装状态（WUA 不可用），判定以文件版本为准。", "Could not verify the KB installation status (WUA unavailable); the file version remains the basis for judgment.");
+
+            // ---------- ASP.NET 配置姿态（利用前提参考） ----------
+            Add("report.aspnetConfig", "  ASP.NET 配置姿态（利用前提参考）:", "  ASP.NET configuration posture (exploitation-prerequisite reference):");
+            Add("report.fileVersion2", "      交叉核对路径: ", "      Secondary path: ");
+            Add("config.unreadable", "无法读取机器级 web.config 与 applicationHost.config，配置姿态未知（可能需要管理员权限）。", "Could not read the machine-level web.config or applicationHost.config; configuration posture unknown (administrator rights may be required).");
+            Add("config.legacy.disabled", "旧式路径处理已显式关闭（UseLegacyPathHandling=false，临时缓解生效）", "Legacy path handling is explicitly disabled (UseLegacyPathHandling=false; temporary mitigation in effect)");
+            Add("config.legacy.enabled", "旧式路径处理被显式开启（UseLegacyPathHandling=true，利用链前提之一仍在）", "Legacy path handling is explicitly enabled (UseLegacyPathHandling=true; an exploitation prerequisite remains)");
+            Add("config.legacy.notSet", "旧式路径处理未显式设置（按框架默认；默认配置即可被利用）", "Legacy path handling is not explicitly set (framework default applies; the default configuration is exploitable)");
+            Add("config.cookieless.enabled", "⚠ cookieless 会话已启用（利用链一环，建议显式关闭）", "⚠ Cookieless sessions are enabled (part of the exploitation chain; explicitly disable them)");
+            Add("config.cookieless.disabled", "cookieless 会话未启用（默认）", "Cookieless sessions are not enabled (default)");
+            Add("config.pools", "应用池：共 {0} 个，其中 {1} 个为 No Managed Code（不加载 CLR，不参与 ASP.NET 编译管线）", "Application pools: {0} total, of which {1} are No Managed Code (no CLR loaded; not part of the ASP.NET compilation pipeline)");
+            Add("config.appHostNoAccess", "applicationHost.config 不可读（需要管理员权限），应用池姿态未核对。", "applicationHost.config is not readable (administrator rights required); application pool posture not checked.");
+            Add("config.scopeNote", "口径说明：仅反映机器级配置；站点级 targetFramework / web.config 开关可能不同，本检查不改变风险判定。", "Scope note: only machine-level configuration is reflected; site-level targetFramework / web.config settings may differ, and this check does not change the risk verdict.");
+
+            // ---------- 同月相关漏洞提示 ----------
+            Add("report.section.related", "【关联风险提示（同月 IIS/ASP.NET 漏洞）】", "[Related Advisories (same-month IIS/ASP.NET vulnerabilities)]");
+            Add("report.related.bothNeeded", "  说明：2026-12-08 的 .NET Framework 更新与 2026-12-10 的 IIS 带外更新相互独立，两者都安装并重启才算全面防护。KB 编号请以微软官方页面（MSRC / 更新目录）为准。", "Note: the 2026-12-08 .NET Framework update and the 2026-12-10 IIS out-of-band update are independent; both must be installed (and the system restarted) for full protection. Verify KB numbers against Microsoft official pages (MSRC / Update Catalog).");
+            Add("msg.relatedHint", "⚠ 检测到 IIS：同月另有独立 IIS 漏洞 CVE-2026-105519（已在野利用），仅装 .NET 更新不够，详见复验报告。", "⚠ IIS detected: a separate same-month IIS flaw CVE-2026-105519 (exploited in the wild) also needs attention - the .NET update alone is not enough. See the verification report.");
+            Add("adv.105519.title", "IIS 访问限制绕过 RCE（2026-12-10 带外更新，已发现在野利用，CVSS 8.1）", "IIS access-restriction bypass RCE (2026-12-10 out-of-band update, exploited in the wild, CVSS 8.1)");
+            Add("adv.105519.note", "独立于 CVE-2026-142748 的 IIS 漏洞：仅装 .NET 更新不能修复它，微软官方明确两者需分别安装。注意：KB5143579 对 Win11 24H2 仅适用企业版/教育版；Server 2025 Hotpatch 为 KB5143588、Windows 11 Hotpatch 为 KB5143587（仅限满足 Hotpatch 条件的设备）。", "An IIS flaw independent of CVE-2026-142748: installing only the .NET update does NOT fix it; Microsoft states both updates must be installed separately. Note: KB5143579 applies to Windows 11 24H2 Enterprise/Education editions only; Server 2025 Hotpatch is KB5143588; Windows 11 Hotpatch is KB5143587 (eligible devices only).");
+            Add("adv.105519.noKb", "该操作系统无公开的带外补丁（已停止支持或画像未知），请升级 OS 或采取缓解措施。", "No public out-of-band update exists for this OS (out of support or unknown profile); upgrade the OS or apply mitigations.");
+            Add("adv.145705.title", "IIS2Bleed：HTTP.sys 信息泄露（随 2026 年 12 月 Windows 更新修复）", "IIS2Bleed: HTTP.sys information disclosure (fixed in the December 2026 Windows update)");
+            Add("adv.145705.note", "属 Windows 月度累积更新范畴，无独立 .NET KB；保持系统更新到最新即可覆盖。", "Covered by the monthly Windows cumulative update; there is no separate .NET KB. Keeping the system updated is sufficient.");
+            Add("adv.118158.title", "同批 Exchange Server RCE（Exchange 服务器需一并排查）", "Same-batch Exchange Server RCE (check Exchange servers as well)");
+            Add("adv.118158.note", "与 CVE-2026-142748 同批发布的 Exchange 远程代码执行漏洞；Exchange 依靠 OS 层 .NET 更新修复，建议安排在同一维护窗口。", "An Exchange RCE released in the same batch as CVE-2026-142748; Exchange is fixed by OS-level .NET updates. Schedule it in the same maintenance window.");
+
+            // ---------- 停服口径差异提示（经官方矩阵核对） ----------
+            Add("patch.note.win11_23h2", "口径说明（已核实）：官方通告将 Windows 11 23H2 列入受影响范围（3.5 修复基线 2.0.50727.9192、4.8.1 基线 4.8.9366.0，本工具已按此判定），但微软 2026-12-08 更新矩阵与 KB5137282 的官方适用列表（仅 24H2/25H2/Server 2025）均不含 23H2——23H2 已于 2026 年 11 月结束支持，其 .NET 更新线止于 2026 年 10 月（KB5127692），12 月无补丁可装。部分第三方提及的 KB5137286 经核实并非本更新的编号（其支持页未指向 12 月更新）。处置：升级到受支持版本，或隔离/收敛暴露面；WAF 等仅为临时缓解。", "Note (verified): the official advisory lists Windows 11 23H2 among affected platforms (3.5 fixed baseline 2.0.50727.9192, 4.8.1 baseline 4.8.9366.0 - this tool already applies them), but neither Microsoft's 2026-12-08 update matrix nor the official applicability list of KB5137282 (24H2/25H2/Server 2025 only) includes 23H2. Windows 11 23H2 reached end of support in November 2026; its .NET update line ended in October 2026 (KB5127692) and no December patch exists. The KB5137286 mentioned by some third parties has been verified as not this update's number (its support page does not point to a December update). Remediation: upgrade to a supported version, or isolate/reduce exposure; WAF and similar measures are temporary mitigations only.");
+            Add("patch.note.legacyScope", "口径说明：微软本次受影响产品清单未包含 Server 2012/2012 R2 等更旧的 Windows，但第三方研究（Searchlight、Expel 等）已确认这些版本可复现该漏洞。它们已停止支持、无补丁可用：请从公网摘除或升级操作系统，WAF/IPS 只能作为临时缓解。", "Note: Microsoft's affected-product list for this update does not include older Windows versions such as Server 2012/2012 R2, but third-party research (Searchlight, Expel, etc.) has confirmed the flaw is reproducible on them. They are out of support with no update available: remove them from public exposure or upgrade the OS; WAF/IPS is only a temporary mitigation.");
         }
     }
 }

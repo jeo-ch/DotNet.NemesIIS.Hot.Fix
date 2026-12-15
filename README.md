@@ -33,6 +33,13 @@ Determining whether a system is patched **must be based on the file version**, n
 
 The registry `Release` value is used **only to identify the major branch** (4.6.2/4.7/4.7.2/4.8/4.8.1), never to decide whether a patch is installed. The common `built by: xxxx` suffix in `FileVersion` is stripped automatically before numeric comparison.
 
+**Dual-path / dual-file cross-check** (aligned with the field batch-verification scripts):
+
+- 4.x: `System.Web.dll` is read from **both** the `Framework64` (x64) and `Framework` (x86) pipelines; **the lower version wins**, so a stale file on one side cannot hide a vulnerable system;
+- 3.5: **both** `mscorwks.dll` and `System.Web.dll` (v2.0.50727 pipeline) are read; again the lower version wins — the field script uses `System.Web.dll` as the 3.5 criterion file, and the two corroborate each other.
+
+If either file is below the baseline, the branch is judged **Vulnerable** (conservative: false positives preferred over missed detections).
+
 ## OS coverage (against Microsoft's official 2026-12-08 matrix)
 
 The tool identifies the OS via `DisplayVersion` (marketing version label, preferred) + `CurrentBuild` (build number, fallback); both clients and servers are covered. Every OS in the official matrix is supported:
@@ -82,7 +89,7 @@ These OSes are within the vulnerability's scope, but Microsoft's 2026-12-08 upda
 
 | Operating system | Status | How the tool handles it |
 |---|---|---|
-| Windows 11 21H2 / 22H2 / 23H2 | Out of support, no update in the official matrix | Reports "out of support, no patch available", blocks the fix action, offers no wrong KB |
+| Windows 11 21H2 / 22H2 / 23H2 | Out of support, no update in the official matrix | Reports "out of support, no patch available", blocks the fix action, offers no wrong KB, and lists the advisory's temporary mitigations (WAF blocking / reducing IIS exposure / disabling unnecessary runtime compilation). Note on 23H2 (verified): the official advisory **lists 23H2 among affected platforms** (3.5 baseline 9192, 4.8.1 baseline 9366 - the tool applies them and still reports "Vulnerable" below baseline), but neither the official 12-08 matrix nor KB5137282's applicability list (24H2/25H2/Server 2025 only) includes 23H2; its .NET update line ended in Oct 2026 (KB5127692) and no December patch exists. The third-party KB5137286 claim has been verified as not this update's number |
 | Windows Server 2008 / 2008 R2 / 2012 / 2012 R2 | Out of support (ESU for Server 2012/2012 R2 ended 2026-10-13) | Same as above; recommends upgrading the OS or adding WAF-style mitigation |
 | Early Windows 10 versions (1507 / 1511 / 1703 / 1709 / 1803, etc.) | Out of support | Same as above (note: 1607 / Server 2016 are still covered, see the table above) |
 | Unrecognizable build / ambiguous profile | Indeterminate | Judged by the strictest baseline conservatively (false positive over missed detection), flagged "profile uncertain" in the report |
@@ -120,16 +127,20 @@ One-click fix goes through Windows Update Agent (WUA) and depends on the machine
 
 ## Features
 
-1. **Environment detection**: OS profile, installed .NET branches, IIS/ASP.NET status, with severity color blocks.
+1. **Environment detection**: OS profile, installed .NET branches (with dual-path / dual-file cross-check), IIS/ASP.NET status, with severity color blocks.
 2. **Dynamic plans**: matches the Microsoft 2026-12-08 cumulative-update KB by "OS + .NET version" (including the 26H1/26H2 special cases).
 3. **Three remediation modes**:
    - ① **Windows Update one-click install** (recommended): WUA COM late binding, search-and-install by KB, no manual download;
    - ② Online download of the patch → verify Microsoft signature → silent install (paste an official direct link);
    - ③ Offline import of a local package → verify signature → silent install (for network-isolated servers).
 4. **Privilege model**: detection needs no elevation; UAC elevation only when installing.
-5. **Re-verification report**: one-click re-scan and export a text report.
-6. **Bilingual (EN/ZH)**: one EXE with two built-in string tables, switchable anytime from the bottom-right corner; default follows the system UI culture. You can also force a language on the command line: `DotNet.NemesIIS.Hot.Fix.exe --lang=en` / `--lang=zh`. Switching languages does not lose logs, scan results, or the current step.
-7. **About tab**: a 6th tab describing the tool, showing the assembly version, and linking to the GitHub repos (this tool and Wangcaisoft.DotNet.Util), the NuGet packages, and the Microsoft CVE/advisory pages. The window icon is the Wangcaisoft.DotNet.Util NuGet icon, embedded into the single exe.
+5. **Restart discipline (reboot-pending detection)**: checks the three canonical signals — CBS `RebootPending`, WU `RebootRequired`, and `PendingFileRenameOperations`. When file versions meet the baseline but a reboot is pending, the verdict is downgraded to "pending reboot" instead of "fixed": a running w3wp keeps the old runtime loaded, so skipping the reboot means a fake fix.
+6. **KB installation cross-check**: queries the local WUA installed-updates store (`IsInstalled=1`, no network needed) to verify whether the branch KB is installed (including install date). Advisory signal only: baseline met but KB absent → notes possible supersession by a later cumulative update; KB installed but version below baseline → anomaly warning (wrong package / partial install / rollback). The file version always remains the basis for judgment.
+7. **ASP.NET configuration posture (exploitation-prerequisite reference)**: read-only check of the machine-level web.config for the `UseLegacyPathHandling` switch and cookieless session settings; when applicationHost.config is readable, application-pool statistics (including No-Managed-Code pools) are included. Degrades gracefully without admin rights. Posture reference only — it never changes the risk verdict.
+8. **Related-advisory alerts**: when IIS is detected, the report also covers same-month, independent vulnerabilities — CVE-2026-105519 (IIS access-restriction bypass, 2026-12-10 out-of-band update, **exploited in the wild**; the per-OS out-of-band KB is matched and its installation state checked), CVE-2026-145705 (IIS2Bleed, fixed in the monthly update), and CVE-2026-118158 (same-batch Exchange RCE). Microsoft states explicitly: the 12-08 .NET update and the 12-10 IIS out-of-band update are independent — **both must be installed** for full protection.
+9. **Re-verification report**: one-click re-scan and export a text report (including reboot status, KB cross-check, configuration posture, and related advisories).
+10. **Bilingual (EN/ZH)**: one EXE with two built-in string tables, switchable anytime from the bottom-right corner; default follows the system UI culture. You can also force a language on the command line: `DotNet.NemesIIS.Hot.Fix.exe --lang=en` / `--lang=zh`. Switching languages does not lose logs, scan results, or the current step.
+11. **About tab**: a 6th tab describing the tool, showing the assembly version, and linking to the GitHub repos (this tool and Wangcaisoft.DotNet.Util), the NuGet packages, and the Microsoft CVE/advisory pages. The window icon is the Wangcaisoft.DotNet.Util NuGet icon, embedded into the single exe.
 
 ## Screenshots
 
@@ -183,12 +194,12 @@ Expected: **0 Warning / 0 Error**. Outputs:
 
 ```bash
 cd src/Tests/bin/Release/net462
-DotNet.NemesIIS.Hot.Fix.Tests.exe                   # 89 unit/logic tests, all PASS
+DotNet.NemesIIS.Hot.Fix.Tests.exe                   # 129 unit/logic tests
 DotNet.NemesIIS.Hot.Fix.Tests.exe --smoke           # read-only real-machine smoke test (Chinese report)
 DotNet.NemesIIS.Hot.Fix.Tests.exe --smoke --lang=en # read-only real-machine smoke test (English report)
 ```
 
-Coverage: numeric version comparison (including the `built by` suffix, lexicographic-order trap, all threshold boundaries), completeness of every OS×branch combination in the patch matrix, 26H1/26H2 special cases, OS build-number mapping, 32/64-bit registry views, side-by-side versions, conservative handling of file-version read failures, branch correction on in-place upgrade, IIS status, wusa/NDP install commands and all exit-code branches (0/3010/1641/1223/5), end-to-end scan and plan generation, report output, signature-verification failure paths; **OS coverage audit regression**: builds 26300/28000 without a version label judged by the conservative 26H2 baseline and flagged uncertain, precise judgement when a label is present, Server 2025 not overridden by a 24H2 label, 22H2 disambiguated by build number, Win11 21H2/22H2/23H2 and legacy Windows judged out of support with no KB, conservative baseline for 4.8.1 when the profile is uncertain; **localization**: identical EN/ZH key sets, no `!!key!!` missing-translation placeholders, no Chinese characters in English entries, no Chinese in core verdict/report output under English mode, automatic language selection from the system culture. All core logic is tested via injected fakes and compiled from the same source as the UI.
+Coverage: numeric version comparison (including the `built by` suffix, lexicographic-order trap, all threshold boundaries), completeness of every OS×branch combination in the patch matrix, 26H1/26H2 special cases, OS build-number mapping, 32/64-bit registry views, side-by-side versions, conservative handling of file-version read failures, branch correction on in-place upgrade, IIS status, wusa/NDP install commands and all exit-code branches (0/3010/1641/1223/5), end-to-end scan and plan generation, report output, signature-verification failure paths; **OS coverage audit regression**: builds 26300/28000 without a version label judged by the conservative 26H2 baseline and flagged uncertain, precise judgement when a label is present, Server 2025 not overridden by a 24H2 label, 22H2 disambiguated by build number, Win11 21H2/22H2/23H2 and legacy Windows judged out of support with no KB, conservative baseline for 4.8.1 when the profile is uncertain; **dual-path / dual-file verdicts**: 4.x Framework64/Framework lower-wins, 3.5 mscorwks/System.Web lower-wins, a missing cross-check file never affects the main verdict; **restart discipline**: any of the three signals means reboot-pending, baseline-met + reboot-pending → `AwaitingReboot` and the report never claims "fixed", the section is omitted when no reader is injected; **KB cross-check**: all four states (not checked / installed / not found / check failed) + install date in the report + both anomaly notes + WUA unavailability never misjudged; **configuration posture**: switch/cookieless parsing, app-pool counts within the applicationPools section, scope note when unreadable, checked only when ASP.NET is registered; **related advisories**: full-profile out-of-band KB mapping (including the verified KB5143584/KB5143580), no-KB note for out-of-support profiles, end-to-end KB state check; **out-of-support notes**: the 23H2/KB5137286 discrepancy note and the LegacyUnsupported 2012/2012 R2 scope note; **localization**: identical EN/ZH key sets, no `!!key!!` missing-translation placeholders, no Chinese characters in English entries, no Chinese in core verdict/report output under English mode, automatic language selection from the system culture. All core logic is tested via injected fakes and compiled from the same source as the UI.
 
 **Local real-machine smoke test passed**: correctly identified as the 26H2 profile, 4.8.1 file version `4.8.10011.0` judged as safe (this also verified that the misleading registry value `4.8.10008` is correctly avoided).
 
@@ -198,6 +209,9 @@ Coverage: numeric version comparison (including the `built by` suffix, lexicogra
 2. On an **unpatched** IIS+ASP.NET machine, confirm the verdict is "Vulnerable" and test ① WUA one-click install (subject to that machine's Windows Update / WSUS policy).
 3. Download a real `.msu` from the Microsoft Update Catalog and use modes ②③ to verify Authenticode signature validation passes and silent install works.
 4. Reboot after install and re-verify the file version has reached the baseline.
+5. Real-machine verification of the WUA KB cross-check: a machine with the KB installed should show "Installed (with install date)"; under WSUS/network-isolated conditions it should degrade gracefully to "Check failed" without affecting the file-version verdict.
+6. Real-machine verification of reboot-pending detection and configuration posture: a machine patched but not yet rebooted should show "pending reboot"; confirm applicationHost.config reading and graceful degradation under both admin and standard-user contexts.
+7. Re-verify the out-of-band KB numbers for CVE-2026-105519 per OS: Server 2022 KB5143584 and Server 2025 KB5143580 have been checked against Microsoft support pages; the remaining profiles (1607/1809/21H2-22H2/26H1/26H2) come from consistent third-party compilations — re-verify each against MSRC/Update Catalog before wide rollout.
 
 ## Project structure
 

@@ -1,0 +1,69 @@
+using System;
+
+namespace DotNet.NemesIIS.Hot.Fix.Core
+{
+    /// <summary>
+    /// 通过 Windows Update Agent (WUA) COM 后期绑定查询"已安装更新"中是否包含指定 KB，
+    /// 并尽力取得安装时间（与配套核查脚本 V3 的口径一致）。
+    ///
+    /// 查询只访问本机更新存储（IsInstalled=1），不连接 Windows Update 服务器：
+    /// 速度快、无网络依赖、禁网服务器同样可用。
+    ///
+    /// 重要口径（来自微软 2026-12-08 更新说明）：OS 层"提供更新"的 KB 本就不会
+    /// 出现在设备已安装列表中，应核对的是 .NET 版本组件 KB（本工具正是如此）。
+    /// 且 KB 可能被后续累积更新替代而查无记录——因此核对结果只是辅助信号，
+    /// 修复与否的判定永远以文件版本基线为准。
+    /// </summary>
+    public sealed class WuaKbInstalledChecker : IKbInstalledChecker
+    {
+        public KbCheckResult Check(string kbNumber)
+        {
+            var result = new KbCheckResult { State = KbInstallState.CheckFailed };
+            if (string.IsNullOrWhiteSpace(kbNumber)) return result;
+            object session = null, searcher = null, searchResult = null, updates = null;
+            try
+            {
+                session = Activator.CreateInstance(Type.GetTypeFromProgID("Microsoft.Update.Session"));
+                if (session == null) return result;
+                searcher = WuaInstaller.Invoke(session, "CreateUpdateSearcher");
+                string query = "IsInstalled=1 and KBArticleID='" + kbNumber + "'";
+                searchResult = WuaInstaller.Invoke(searcher, "Search", query);
+                updates = WuaInstaller.Get(searchResult, "Updates");
+                int count = Convert.ToInt32(WuaInstaller.Get(updates, "Count"));
+                if (count > 0)
+                {
+                    result.State = KbInstallState.Installed;
+                    try
+                    {
+                        object first = WuaInstaller.Index(updates, 0);
+                        object installed = WuaInstaller.Get(first, "InstalledDate");
+                        if (installed is DateTime)
+                            result.InstalledDateUtc = ((DateTime)installed).ToUniversalTime();
+                    }
+                    catch (Exception)
+                    {
+                        // 安装时间取不到不影响"已安装"结论。
+                    }
+                }
+                else
+                {
+                    result.State = KbInstallState.NotFound;
+                }
+            }
+            catch (Exception)
+            {
+                // WUA 不可用/查询失败：核对失败，绝不据此推断"未安装"。
+                result.State = KbInstallState.CheckFailed;
+                result.InstalledDateUtc = null;
+            }
+            finally
+            {
+                WuaInstaller.ReleaseCom(updates);
+                WuaInstaller.ReleaseCom(searchResult);
+                WuaInstaller.ReleaseCom(searcher);
+                WuaInstaller.ReleaseCom(session);
+            }
+            return result;
+        }
+    }
+}

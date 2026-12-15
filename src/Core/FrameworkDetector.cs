@@ -74,6 +74,14 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
                 if (!_files.FileExists(info.FilePath))
                     info.FilePath = System.IO.Path.Combine(_windowsDir, "Microsoft.NET", "Framework", "v2.0.50727", "mscorwks.dll");
                 ReadFileVersion(info);
+                // 3.5 交叉核对：同目录的 System.Web.dll 同为 2.0.50727 管线的判定对象
+                // （现场核查脚本即以它为 3.5 基准文件），两者取低者为准，防止单文件漏报。
+                string net35Dir = System.IO.Path.GetDirectoryName(info.FilePath);
+                if (!string.IsNullOrEmpty(net35Dir))
+                {
+                    info.SecondaryFilePath = System.IO.Path.Combine(net35Dir, "System.Web.dll");
+                    ReadSecondaryFileVersion(info);
+                }
                 Evaluate(info, profile, uncertainProfile);
                 result.Add(info);
             }
@@ -99,11 +107,17 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
                         info.RegistryVersion = _registry.GetString(Net4FullKey, "Version", view);
                         if (!string.IsNullOrEmpty(info.RegistryVersion)) break;
                     }
-                    // 4.x 的补丁判定看 System.Web.dll（v4.0.30319）文件版本
-                    info.FilePath = System.IO.Path.Combine(_windowsDir, "Microsoft.NET", "Framework64", "v4.0.30319", "System.Web.dll");
-                    if (!_files.FileExists(info.FilePath))
-                        info.FilePath = System.IO.Path.Combine(_windowsDir, "Microsoft.NET", "Framework", "v4.0.30319", "System.Web.dll");
+                    // 4.x 的补丁判定看 System.Web.dll（v4.0.30319）文件版本。
+                    // 交叉核对：64 位系统同时存在 Framework64 与 Framework 两条管线，
+                    // 两处都读、取低者为准（现场核查脚本即双路径核对），防止单侧残留旧文件漏报。
+                    string sw64 = System.IO.Path.Combine(_windowsDir, "Microsoft.NET", "Framework64", "v4.0.30319", "System.Web.dll");
+                    string sw32 = System.IO.Path.Combine(_windowsDir, "Microsoft.NET", "Framework", "v4.0.30319", "System.Web.dll");
+                    bool has64 = _files.FileExists(sw64);
+                    info.FilePath = has64 ? sw64 : sw32;
+                    if (has64 && _files.FileExists(sw32))
+                        info.SecondaryFilePath = sw32;
                     ReadFileVersion(info);
+                    ReadSecondaryFileVersion(info);
                     // 若 Release 判定为 4.6.2~4.7.2，但文件版本呈现 4.8.x，说明实际已就地升级，
                     // 以文件版本主段为准修正分支（就地更新会覆盖 4.x 管线）。
                     CorrectBranchByFileVersion(info);
@@ -130,6 +144,18 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
                 info.FileVersionReadOk = false;
             }
             info.FileLastWriteUtc = _files.GetLastWriteTimeUtc(info.FilePath);
+        }
+
+        /// <summary>读取交叉核对路径的文件版本；不存在或读取失败时保持未核对状态，不影响主判定。</summary>
+        private void ReadSecondaryFileVersion(FrameworkInfo info)
+        {
+            if (string.IsNullOrEmpty(info.SecondaryFilePath)) return;
+            string fv = _files.GetFileVersion(info.SecondaryFilePath);
+            if (!string.IsNullOrEmpty(fv))
+            {
+                info.SecondaryFileVersion = fv;
+                info.SecondaryFileReadOk = true;
+            }
         }
 
         /// <summary>
@@ -185,7 +211,9 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
                 info.RiskReason = L.Get("fw.noBaseline");
                 return;
             }
-            if (!info.FileVersionReadOk || string.IsNullOrEmpty(info.FileVersion))
+            // 判定版本 = 主路径与交叉核对路径中较低的可读版本（保守取低，任一未达标即受影响）。
+            string verdict = info.VerdictFileVersion;
+            if (string.IsNullOrEmpty(verdict))
             {
                 info.Risk = RiskLevel.Unknown;
                 info.RiskReason = L.Format("fw.fileReadFail", info.FilePath);
@@ -193,15 +221,15 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
             }
             try
             {
-                if (VersionUtil.IsLowerThan(info.FileVersion, required))
+                if (VersionUtil.IsLowerThan(verdict, required))
                 {
                     info.Risk = RiskLevel.Vulnerable;
-                    info.RiskReason = L.Format("fw.vulnerable", info.FileVersion, required);
+                    info.RiskReason = L.Format("fw.vulnerable", verdict, required);
                 }
                 else
                 {
                     info.Risk = RiskLevel.Safe;
-                    info.RiskReason = L.Format("fw.safe", info.FileVersion, required);
+                    info.RiskReason = L.Format("fw.safe", verdict, required);
                 }
             }
             catch (ArgumentException ex)

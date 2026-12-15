@@ -45,6 +45,28 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
         string GetAspNetFeatureState();
     }
 
+    /// <summary>待重启信号注册表读取抽象（只读，免提权）。</summary>
+    public interface IRebootSignalReader
+    {
+        /// <summary>注册表键是否存在。</summary>
+        bool KeyExists(string keyPath);
+        /// <summary>注册表键下的值是否存在。</summary>
+        bool ValueExists(string keyPath, string valueName);
+    }
+
+    /// <summary>KB 安装状态核对抽象（WUA 本机已安装更新查询；测试可注入假实现）。</summary>
+    public interface IKbInstalledChecker
+    {
+        /// <summary>核对指定 KB 是否已安装。查询失败时返回 State=CheckFailed，不作任何推断。</summary>
+        KbCheckResult Check(string kbNumber);
+    }
+
+    /// <summary>配置文件文本读取抽象（读取失败/无权限返回 null，调用方优雅降级）。</summary>
+    public interface IFileTextReader
+    {
+        string ReadAllText(string path);
+    }
+
     /// <summary>HTTP 下载抽象（测试可注入假实现）。</summary>
     public interface IDownloader
     {

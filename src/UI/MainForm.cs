@@ -22,6 +22,9 @@ namespace DotNet.NemesIIS.Hot.Fix.UI
         private readonly IIisInspector _iis;
         private readonly IProcessRunner _runner;
         private readonly IDownloader _downloader;
+        private readonly IRebootSignalReader _rebootSignals;
+        private readonly IKbInstalledChecker _kbChecker;
+        private readonly IFileTextReader _configFiles;
 
         private ScanSnapshot _snapshot;
         private List<PatchPlan> _plans;
@@ -53,6 +56,9 @@ namespace DotNet.NemesIIS.Hot.Fix.UI
             _iis = new WindowsIisInspector();
             _runner = new SystemProcessRunner();
             _downloader = new HttpDownloader();
+            _rebootSignals = new WindowsRebootSignalReader();
+            _kbChecker = new WuaKbInstalledChecker();
+            _configFiles = new WindowsFileTextReader();
 
             InitializeLayout();
             RefreshPrivilegeLabel();
@@ -204,7 +210,7 @@ namespace DotNet.NemesIIS.Hot.Fix.UI
             top.Controls.Add(_lblOverall, 1, 0);
             root.Controls.Add(top);
 
-            _txtOsInfo = new TextBox { Multiline = true, ReadOnly = true, Dock = DockStyle.Top, Height = 92, ScrollBars = ScrollBars.Vertical, Font = new Font("Consolas", 9f), BackColor = Color.White };
+            _txtOsInfo = new TextBox { Multiline = true, ReadOnly = true, Dock = DockStyle.Top, Height = 122, ScrollBars = ScrollBars.Vertical, Font = new Font("Consolas", 9f), BackColor = Color.White };
 
             _gridResult = new DataGridView
             {
@@ -217,6 +223,7 @@ namespace DotNet.NemesIIS.Hot.Fix.UI
             _gridResult.Columns.Add("Required", L.Get("ui.col.required"));
             _gridResult.Columns.Add("Release", L.Get("ui.col.release"));
             _gridResult.Columns.Add("Risk", L.Get("ui.col.risk"));
+            _gridResult.Columns.Add("Kb", L.Get("ui.col.kb"));
             _gridResult.Columns.Add("Reason", L.Get("ui.col.reason"));
             _gridResult.Columns["Reason"].Width = 260;
 
@@ -544,7 +551,8 @@ namespace DotNet.NemesIIS.Hot.Fix.UI
             try
             {
                 _statusLabel.Text = L.Get("ui.status.scanning");
-                var service = new ScanService(_osReader, _netFxReader, _files, _iis);
+                var service = new ScanService(_osReader, _netFxReader, _files, _iis, null,
+                    _rebootSignals, _kbChecker, _configFiles);
                 _snapshot = service.Scan();
                 RenderScan(_snapshot);
                 _statusLabel.Text = L.Get("ui.status.scanned") + DateTime.Now.ToString("HH:mm:ss");
@@ -568,7 +576,9 @@ namespace DotNet.NemesIIS.Hot.Fix.UI
                 (PatchCatalog.IsOutOfSupport(snap.Os.Profile) ? L.Get("ui.osUnsupported") + "\r\n" : string.Empty) +
                 L.Get("msg.iis") + (snap.Iis.IisInstalled ? L.Get("ui.yes") : L.Get("ui.no")) +
                 L.Get("msg.aspnet") + (snap.Iis.AspNetRegistered ? L.Get("ui.registered") : L.Get("ui.unregistered")) + L.Get("msg.w3svc") + snap.Iis.W3SvcStatus + "\r\n" +
-                snap.Iis.Detail;
+                snap.Iis.Detail + "\r\n" +
+                (snap.Reboot != null && snap.Reboot.RebootPending ? L.Get("msg.rebootPending") + "\r\n" : string.Empty) +
+                (snap.RelatedAdvisories != null && snap.RelatedAdvisories.Count > 0 ? L.Get("msg.relatedHint") : string.Empty);
 
             _gridResult.Rows.Clear();
             foreach (var f in snap.Frameworks)
@@ -579,6 +589,7 @@ namespace DotNet.NemesIIS.Hot.Fix.UI
                     f.RequiredVersion ?? L.Get("text.none"),
                     f.Release.ToString(),
                     ReportGenerator.RiskText(f.Risk),
+                    f.KbState != KbInstallState.NotChecked ? ReportGenerator.KbStateText(f.KbState) : "-",
                     f.RiskReason);
                 ColorizeRiskRow(_gridResult.Rows[row], f.Risk);
             }
@@ -593,8 +604,22 @@ namespace DotNet.NemesIIS.Hot.Fix.UI
             {
                 bool hasUnknown = false;
                 foreach (var f in snap.Frameworks) if (f.Risk == RiskLevel.Unknown) hasUnknown = true;
-                _lblOverall.Text = hasUnknown ? L.Get("ui.overall.unknown") : L.Get("ui.overall.safe");
-                _lblOverall.ForeColor = hasUnknown ? Color.FromArgb(190, 120, 0) : Color.FromArgb(16, 124, 16);
+                if (hasUnknown)
+                {
+                    _lblOverall.Text = L.Get("ui.overall.unknown");
+                    _lblOverall.ForeColor = Color.FromArgb(190, 120, 0);
+                }
+                else if (snap.AwaitingReboot)
+                {
+                    // 文件版本达标但待重启：w3wp 仍可能加载旧运行时，不能宣告"已修复"。
+                    _lblOverall.Text = L.Get("ui.overall.safeRebootPending");
+                    _lblOverall.ForeColor = Color.FromArgb(190, 120, 0);
+                }
+                else
+                {
+                    _lblOverall.Text = L.Get("ui.overall.safe");
+                    _lblOverall.ForeColor = Color.FromArgb(16, 124, 16);
+                }
                 _btnGoPlan.Enabled = snap.Frameworks.Count > 0;
             }
             _txtReport.Text = ReportGenerator.Generate(snap);

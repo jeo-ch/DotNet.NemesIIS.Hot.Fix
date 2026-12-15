@@ -39,6 +39,10 @@ namespace DotNet.NemesIIS.Hot.Fix.Tests
             IisDetectorTests();
             InstallerTests();
             ScanAndReportTests();
+            RebootDetectorTests();
+            KbCrossCheckTests();
+            AspNetConfigTests();
+            RelatedAdvisoriesTests();
             SignatureVerifierTests();
             LocalizationTests();
 
@@ -116,6 +120,39 @@ namespace DotNet.NemesIIS.Hot.Fix.Tests
                 True(PatchCatalog.IsOutOfSupport(OsProfile.Win11_21H2));
                 True(PatchCatalog.IsOutOfSupport(OsProfile.Win11_23H2));
                 IsNull(PatchCatalog.BuildPlan(OsProfile.Win11_23H2, FrameworkBranch.Net48, "4.8.1.0").KbNumber);
+            });
+            Run("【回归】Win11 23H2 备注含官方口径差异提示（KB5137286 之说）", () =>
+            {
+                var p = PatchCatalog.BuildPlan(OsProfile.Win11_23H2, FrameworkBranch.Net481, "4.8.9000.0");
+                IsNull(p.KbNumber);
+                True(p.Note.StartsWith(L.Get("patch.note.unsupported"), StringComparison.Ordinal));
+                True(p.Note.Contains(L.Get("patch.note.win11_23h2")));
+            });
+            Run("【回归】LegacyUnsupported 备注含影响范围口径（2012/2012R2 可复现但无补丁）", () =>
+            {
+                var p = PatchCatalog.BuildPlan(OsProfile.LegacyUnsupported, FrameworkBranch.Net35, "2.0.50727.1");
+                True(p.Note.StartsWith(L.Get("patch.note.unsupported"), StringComparison.Ordinal));
+                True(p.Note.Contains(L.Get("patch.note.legacyScope")));
+            });
+            Run("【回归】Win11 21H2/22H2 备注不附加 23H2 专属提示", () =>
+            {
+                Equal(L.Get("patch.note.unsupported"),
+                    PatchCatalog.BuildPlan(OsProfile.Win11_21H2, FrameworkBranch.Net481, "4.8.9000.0").Note);
+            });
+            Run("【回归】官方通告基线对齐：Win11 21H2/22H2/23H2 的 3.5=9192、4.8.1=9366", () =>
+            {
+                // 官方通告把 Win11 23H2 列入 3.5 基线 9192 分组、4.8.1（除 26H2）一律 9366；
+                // 停服画像只影响"有无 KB"，不影响基线判定——低于基线仍要如实报"受影响"。
+                Equal("2.0.50727.9192", PatchCatalog.Threshold35(OsProfile.Win11_21H2));
+                Equal("2.0.50727.9192", PatchCatalog.Threshold35(OsProfile.Win11_22H2));
+                Equal("2.0.50727.9192", PatchCatalog.Threshold35(OsProfile.Win11_23H2));
+                Equal("4.8.9366.0", PatchCatalog.GetRequiredVersion(OsProfile.Win11_21H2, FrameworkBranch.Net481));
+                Equal("4.8.9366.0", PatchCatalog.GetRequiredVersion(OsProfile.Win11_22H2, FrameworkBranch.Net481));
+                Equal("4.8.9366.0", PatchCatalog.GetRequiredVersion(OsProfile.Win11_23H2, FrameworkBranch.Net481));
+                // 受影响但无补丁：BuildPlan 必须无 KB 且带停服提示
+                var p = PatchCatalog.BuildPlan(OsProfile.Win11_23H2, FrameworkBranch.Net35, "2.0.50727.1");
+                IsNull(p.KbNumber);
+                True(p.Note.Contains(L.Get("patch.note.unsupported")));
             });
             Run("【回归】LegacyUnsupported 已停服且无KB", () =>
             {
@@ -407,6 +444,58 @@ namespace DotNet.NemesIIS.Hot.Fix.Tests
                 Equal("4.8.9366.0", list[0].RequiredVersion);
                 Equal(RiskLevel.Safe, list[0].Risk);
             });
+
+            // ---- 双路径/双文件交叉核对（依据现场核查脚本口径：x64+x86 都读、3.5 兼看 System.Web.dll）----
+            Run("4.x 双路径：x64 达标但 x86 未达标→判受影响", () =>
+            {
+                var reg = new FakeNetFxRegistry();
+                reg.Set(Net4Full, RegistryViewLite.Registry64, "Release", 528040);
+                var files = new FakeFileInspector();
+                files.AddFile(fv40, "4.8.4813.0");
+                string sw32 = Path.Combine(_win, "Microsoft.NET", "Framework", "v4.0.30319", "System.Web.dll");
+                files.AddFile(sw32, "4.8.4161.0");
+                var list = new FrameworkDetector(reg, files, _win).Detect(OsProfile.Win10_22H2);
+                Equal(RiskLevel.Vulnerable, list[0].Risk);
+                True(list[0].SecondaryFileReadOk);
+                Equal("4.8.4161.0", list[0].VerdictFileVersion);
+            });
+            Run("4.x 双路径：两侧均达标→Safe 且记录交叉路径", () =>
+            {
+                var reg = new FakeNetFxRegistry();
+                reg.Set(Net4Full, RegistryViewLite.Registry64, "Release", 528040);
+                var files = new FakeFileInspector();
+                files.AddFile(fv40, "4.8.4813.0");
+                string sw32 = Path.Combine(_win, "Microsoft.NET", "Framework", "v4.0.30319", "System.Web.dll");
+                files.AddFile(sw32, "4.8.4813.0");
+                var list = new FrameworkDetector(reg, files, _win).Detect(OsProfile.Win10_22H2);
+                Equal(RiskLevel.Safe, list[0].Risk);
+                True(list[0].SecondaryFileReadOk);
+                Equal(sw32, list[0].SecondaryFilePath);
+            });
+            Run("3.5 交叉核对：mscorwks 达标但 System.Web.dll 未达标→判受影响", () =>
+            {
+                var reg = new FakeNetFxRegistry();
+                reg.Set(Net35, RegistryViewLite.Registry64, "Install", 1);
+                var files = new FakeFileInspector();
+                string dir = Path.Combine(_win, "Microsoft.NET", "Framework64", "v2.0.50727");
+                files.AddFile(Path.Combine(dir, "mscorwks.dll"), "2.0.50727.9192");
+                files.AddFile(Path.Combine(dir, "System.Web.dll"), "2.0.50727.8990");
+                var list = new FrameworkDetector(reg, files, _win).Detect(OsProfile.Win11_24H2_25H2_Server2025);
+                Equal(RiskLevel.Vulnerable, list[0].Risk);
+                True(list[0].SecondaryFileReadOk);
+                Equal("2.0.50727.8990", list[0].VerdictFileVersion);
+            });
+            Run("3.5 交叉核对：System.Web.dll 缺失不影响主判定", () =>
+            {
+                var reg = new FakeNetFxRegistry();
+                reg.Set(Net35, RegistryViewLite.Registry64, "Install", 1);
+                var files = new FakeFileInspector();
+                string dir = Path.Combine(_win, "Microsoft.NET", "Framework64", "v2.0.50727");
+                files.AddFile(Path.Combine(dir, "mscorwks.dll"), "2.0.50727.9192");
+                var list = new FrameworkDetector(reg, files, _win).Detect(OsProfile.Win11_24H2_25H2_Server2025);
+                Equal(RiskLevel.Safe, list[0].Risk);
+                False(list[0].SecondaryFileReadOk);
+            });
         }
 
         private static void IisDetectorTests()
@@ -541,6 +630,333 @@ namespace DotNet.NemesIIS.Hot.Fix.Tests
                 var snap2 = new ScanService(reg, netfx, files2, new FakeIisInspector(), _win).Scan();
                 Equal(0, FixPlanBuilder.Build(snap2).Count);
             });
+            Run("报告含交叉核对路径行与 KB 核对行", () =>
+            {
+                string fv40b = Path.Combine(_win, "Microsoft.NET", "Framework64", "v4.0.30319", "System.Web.dll");
+                string sw32 = Path.Combine(_win, "Microsoft.NET", "Framework", "v4.0.30319", "System.Web.dll");
+                var files3 = new FakeFileInspector();
+                files3.AddFile(fv40b, "4.8.4813.0");
+                files3.AddFile(sw32, "4.8.4813.0");
+                var checker = new FakeKbChecker();
+                checker.Installed.Add("5137288");
+                var snap3 = new ScanService(Win10_22H2Reg(), NetFx48Reg(), files3,
+                    new FakeIisInspector(), _win, null, checker, null).Scan();
+                string report = ReportGenerator.Generate(snap3);
+                True(report.Contains(L.Get("report.fileVersion2")));
+                True(report.Contains(L.Get("report.kbCheck")));
+                True(report.Contains("5137288"));
+            });
+        }
+
+        // ---- 新测试组的公共假数据 ----
+        private const string CbsRebootKey = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending";
+        private const string WuRebootKey = @"SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired";
+        private const string SessionManagerKey = @"SYSTEM\CurrentControlSet\Control\Session Manager";
+
+        private static FakeOsRegistry Win10_22H2Reg()
+        {
+            var reg = new FakeOsRegistry();
+            reg.Values["ProductName"] = "Windows 10 Pro";
+            reg.Values["DisplayVersion"] = "22H2";
+            reg.Values["CurrentBuild"] = 19045;
+            reg.Values["UBR"] = 4000;
+            return reg;
+        }
+
+        private static FakeOsRegistry Server2022Reg()
+        {
+            var reg = new FakeOsRegistry();
+            reg.Values["ProductName"] = "Microsoft Windows Server 2022 Standard";
+            reg.Values["CurrentBuild"] = 20348;
+            reg.Values["UBR"] = 6019;
+            return reg;
+        }
+
+        private static FakeNetFxRegistry NetFx48Reg(int release = 528040)
+        {
+            var reg = new FakeNetFxRegistry();
+            reg.Set(Net4Full, RegistryViewLite.Registry64, "Release", release);
+            return reg;
+        }
+
+        private static string Fv40Path()
+        {
+            return Path.Combine(_win, "Microsoft.NET", "Framework64", "v4.0.30319", "System.Web.dll");
+        }
+
+        private static FakeFileInspector Files48(string version)
+        {
+            var files = new FakeFileInspector();
+            files.AddFile(Fv40Path(), version);
+            return files;
+        }
+
+        private static void RebootDetectorTests()
+        {
+            Console.WriteLine("[重启检测]");
+            Run("无信号→无待重启", () =>
+            {
+                var info = new RebootDetector(new FakeRebootSignalReader()).Detect();
+                False(info.RebootPending);
+                Equal(0, info.Signals.Count);
+            });
+            Run("CBS 信号命中→待重启且列出信号", () =>
+            {
+                var r = new FakeRebootSignalReader();
+                r.Keys.Add(CbsRebootKey);
+                var info = new RebootDetector(r).Detect();
+                True(info.RebootPending);
+                Equal(1, info.Signals.Count);
+                Equal(L.Get("reboot.signal.cbs"), info.Signals[0]);
+            });
+            Run("三信号全命中→全部列出", () =>
+            {
+                var r = new FakeRebootSignalReader();
+                r.Keys.Add(CbsRebootKey);
+                r.Keys.Add(WuRebootKey);
+                r.KeyValues.Add(SessionManagerKey + "|PendingFileRenameOperations");
+                var info = new RebootDetector(r).Detect();
+                True(info.RebootPending);
+                Equal(3, info.Signals.Count);
+            });
+            Run("【回归】版本达标+待重启→AwaitingReboot，报告不宣告已修复", () =>
+            {
+                var r = new FakeRebootSignalReader();
+                r.Keys.Add(CbsRebootKey);
+                var snap = new ScanService(Win10_22H2Reg(), NetFx48Reg(), Files48("4.8.4813.0"),
+                    new FakeIisInspector(), _win, r, null, null).Scan();
+                False(snap.HasVulnerability);
+                True(snap.AwaitingReboot);
+                string report = ReportGenerator.Generate(snap);
+                True(report.Contains(L.Get("report.section.reboot")));
+                True(report.Contains(L.Get("report.reboot.pending")));
+                True(report.Contains(L.Get("report.conclusion.rebootPending")));
+            });
+            Run("【回归】版本达标+无待重启→AwaitingReboot 为假", () =>
+            {
+                var snap = new ScanService(Win10_22H2Reg(), NetFx48Reg(), Files48("4.8.4813.0"),
+                    new FakeIisInspector(), _win, new FakeRebootSignalReader(), null, null).Scan();
+                False(snap.AwaitingReboot);
+                True(ReportGenerator.Generate(snap).Contains(L.Get("report.reboot.none")));
+            });
+            Run("未注入重启读取器→快照 Reboot 为 null 且报告省略该节", () =>
+            {
+                var snap = new ScanService(Win10_22H2Reg(), NetFx48Reg(), Files48("4.8.4813.0"),
+                    new FakeIisInspector(), _win).Scan();
+                IsNull(snap.Reboot);
+                False(ReportGenerator.Generate(snap).Contains(L.Get("report.section.reboot")));
+            });
+        }
+
+        private static void KbCrossCheckTests()
+        {
+            Console.WriteLine("[KB 交叉核对]");
+            Run("受影响分支：KB 显示已安装但版本未达标→异常提示", () =>
+            {
+                var checker = new FakeKbChecker();
+                checker.Installed.Add("5137288");
+                var snap = new ScanService(Win10_22H2Reg(), NetFx48Reg(), Files48("4.8.4161.0"),
+                    new FakeIisInspector(), _win, null, checker, null).Scan();
+                var f = snap.Frameworks[0];
+                Equal("5137288", f.KbNumber);
+                Equal(KbInstallState.Installed, f.KbState);
+                Equal(L.Get("kb.note.installedButVulnerable"), f.KbNote);
+            });
+            Run("已修复分支：版本达标但查无 KB→替代解释提示", () =>
+            {
+                var snap = new ScanService(Win10_22H2Reg(), NetFx48Reg(), Files48("4.8.4813.0"),
+                    new FakeIisInspector(), _win, null, new FakeKbChecker(), null).Scan();
+                var f = snap.Frameworks[0];
+                Equal(KbInstallState.NotFound, f.KbState);
+                Equal(L.Get("kb.note.safeButNotFound"), f.KbNote);
+            });
+            Run("KB 已安装且版本达标→无提示", () =>
+            {
+                var checker = new FakeKbChecker();
+                checker.Installed.Add("5137288");
+                var snap = new ScanService(Win10_22H2Reg(), NetFx48Reg(), Files48("4.8.4813.0"),
+                    new FakeIisInspector(), _win, null, checker, null).Scan();
+                Equal(KbInstallState.Installed, snap.Frameworks[0].KbState);
+                IsNull(snap.Frameworks[0].KbNote);
+            });
+            Run("未注入核对器→NotChecked 且不产生备注", () =>
+            {
+                var snap = new ScanService(Win10_22H2Reg(), NetFx48Reg(), Files48("4.8.4161.0"),
+                    new FakeIisInspector(), _win).Scan();
+                Equal(KbInstallState.NotChecked, snap.Frameworks[0].KbState);
+                IsNull(snap.Frameworks[0].KbNote);
+            });
+            Run("WUA 不可用→CheckFailed，绝不误判为未安装", () =>
+            {
+                var checker = new FakeKbChecker { FailAll = true };
+                var snap = new ScanService(Win10_22H2Reg(), NetFx48Reg(), Files48("4.8.4813.0"),
+                    new FakeIisInspector(), _win, null, checker, null).Scan();
+                Equal(KbInstallState.CheckFailed, snap.Frameworks[0].KbState);
+                Equal(L.Get("kb.note.checkFailed"), snap.Frameworks[0].KbNote);
+                Equal(RiskLevel.Safe, snap.Frameworks[0].Risk); // 判定不受 KB 核对影响
+            });
+            Run("安装时间进入报告", () =>
+            {
+                var checker = new FakeKbChecker();
+                checker.Installed.Add("5137288");
+                checker.Dates["5137288"] = new DateTime(2026, 12, 11, 0, 0, 0, DateTimeKind.Utc);
+                var snap = new ScanService(Win10_22H2Reg(), NetFx48Reg(), Files48("4.8.4813.0"),
+                    new FakeIisInspector(), _win, null, checker, null).Scan();
+                string report = ReportGenerator.Generate(snap);
+                True(report.Contains("2026-12-11"));
+                True(report.Contains(L.Get("kb.state.installed")));
+            });
+        }
+
+        private static void AspNetConfigTests()
+        {
+            Console.WriteLine("[ASP.NET 配置姿态]");
+            string webConfig = Path.Combine(_win, "Microsoft.NET", "Framework64", "v4.0.30319", "Config", "web.config");
+            string appHost = Path.Combine(_win, "System32", "inetsrv", "config", "applicationHost.config");
+
+            Run("解析机器级 web.config：开关与 cookieless", () =>
+            {
+                var reader = new FakeFileTextReader();
+                reader.Files[webConfig] =
+                    "<configuration><system.web><sessionState cookieless=\"true\" /></system.web>" +
+                    "<runtime><AppContextSwitchOverrides value=\"Switch.System.IO.UseLegacyPathHandling=false\" /></runtime></configuration>";
+                var info = new AspNetConfigInspector(reader, _win).Inspect();
+                True(info.Checked);
+                Equal(LegacyPathHandlingState.Disabled, info.LegacyPathHandling);
+                Equal(CookielessState.Enabled, info.Cookieless);
+                True(info.Lines.Count > 0);
+            });
+            Run("无开关声明→NotSet / Disabled（默认口径）", () =>
+            {
+                var reader = new FakeFileTextReader();
+                reader.Files[webConfig] = "<configuration></configuration>";
+                var info = new AspNetConfigInspector(reader, _win).Inspect();
+                True(info.Checked);
+                Equal(LegacyPathHandlingState.NotSet, info.LegacyPathHandling);
+                Equal(CookielessState.Disabled, info.Cookieless);
+            });
+            Run("全部不可读→Checked=false 且给出口径说明", () =>
+            {
+                var info = new AspNetConfigInspector(new FakeFileTextReader(), _win).Inspect();
+                False(info.Checked);
+                False(info.AppHostChecked);
+                Equal(1, info.Lines.Count);
+                Equal(L.Get("config.unreadable"), info.Lines[0]);
+            });
+            Run("applicationHost.config 可读→应用池统计", () =>
+            {
+                var reader = new FakeFileTextReader();
+                reader.Files[webConfig] = "<configuration></configuration>";
+                reader.Files[appHost] =
+                    "<configuration><system.applicationHost><applicationPools>" +
+                    "<add name=\"DefaultAppPool\" managedRuntimeVersion=\"v4.0\" />" +
+                    "<add name=\"DocRpt\" managedRuntimeVersion=\"\" />" +
+                    "</applicationPools></system.applicationHost></configuration>";
+                var info = new AspNetConfigInspector(reader, _win).Inspect();
+                True(info.AppHostChecked);
+                Equal(2, info.AppPoolCount);
+                Equal(1, info.NoManagedCodePoolCount);
+            });
+            Run("IisDetector 仅在 ASP.NET 已注册时做姿态检查", () =>
+            {
+                var iisFake = new FakeIisInspector { Installed = true, AspNetRegistered = false };
+                var inspector = new AspNetConfigInspector(new FakeFileTextReader(), _win);
+                var info = new IisDetector(iisFake, inspector).Detect();
+                IsNull(info.Config);
+                var info2 = new IisDetector(new FakeIisInspector(), inspector).Detect();
+                NotNull(info2.Config);
+            });
+            Run("端到端：配置姿态进入报告（IIS 节）", () =>
+            {
+                var reader = new FakeFileTextReader();
+                reader.Files[webConfig] = "<configuration></configuration>";
+                var snap = new ScanService(Win10_22H2Reg(), NetFx48Reg(), Files48("4.8.4813.0"),
+                    new FakeIisInspector(), _win, null, null, reader).Scan();
+                NotNull(snap.Iis.Config);
+                string report = ReportGenerator.Generate(snap);
+                True(report.Contains(L.Get("report.aspnetConfig")));
+                True(report.Contains(L.Get("config.scopeNote")));
+            });
+        }
+
+        private static void RelatedAdvisoriesTests()
+        {
+            Console.WriteLine("[关联漏洞提示]");
+            Run("未安装 IIS→不生成提示", () =>
+            {
+                Equal(0, RelatedAdvisories.For(OsProfile.Server2022, false, null, true).Count);
+            });
+            Run("全画像带外 KB 映射（含已核实条目；共用画像按客户端/服务器拆分）", () =>
+            {
+                Equal("5143581", OobKbOf(OsProfile.Win10_1607_Server2016, false));
+                Equal("5143582", OobKbOf(OsProfile.Win10_1809_Server2019, false));
+                Equal("5143583", OobKbOf(OsProfile.Win10_21H2, false));
+                Equal("5143583", OobKbOf(OsProfile.Win10_22H2, false));
+                Equal("5143584", OobKbOf(OsProfile.Server2022, true));
+                // 关键拆分：同一 26100 段画像，Server 2025 → KB5143580；Win11 24H2/25H2 客户端 → KB5143579
+                Equal("5143580", OobKbOf(OsProfile.Win11_24H2_25H2_Server2025, true));
+                Equal("5143579", OobKbOf(OsProfile.Win11_24H2_25H2_Server2025, false));
+                Equal("5143578", OobKbOf(OsProfile.Win11_26H1, false));
+                Equal("5143579", OobKbOf(OsProfile.Win11_26H2, false));
+                IsNull(OobKbOf(OsProfile.Win11_21H2, false));
+                IsNull(OobKbOf(OsProfile.Win11_22H2, false));
+                IsNull(OobKbOf(OsProfile.Win11_23H2, false));
+                IsNull(OobKbOf(OsProfile.LegacyUnsupported, false));
+                IsNull(OobKbOf(OsProfile.Unknown, false));
+            });
+            Run("三条提示齐全且 105519 排第一", () =>
+            {
+                var list = RelatedAdvisories.For(OsProfile.Server2022, true, null, true);
+                Equal(3, list.Count);
+                Equal("CVE-2026-105519", list[0].CveId);
+                Equal("CVE-2026-145705", list[1].CveId);
+                Equal("CVE-2026-118158", list[2].CveId);
+                True(list[0].CatalogSearchUrl.Contains("KB5143584"));
+                True(list[0].OfficialPageUrl.Contains("CVE-2026-105519"));
+            });
+            Run("停服画像：无带外 KB 且备注含升级提示", () =>
+            {
+                var list = RelatedAdvisories.For(OsProfile.Win11_23H2, true, null, false);
+                IsNull(list[0].KbNumber);
+                IsNull(list[0].CatalogSearchUrl);
+                True(list[0].Note.Contains(L.Get("adv.105519.noKb")));
+            });
+            Run("ScanService 端到端核对带外 KB 状态", () =>
+            {
+                var checker = new FakeKbChecker();
+                var snap = new ScanService(Server2022Reg(), NetFx48Reg(), Files48("4.8.4813.0"),
+                    new FakeIisInspector(), _win, null, checker, null).Scan();
+                Equal(3, snap.RelatedAdvisories.Count);
+                Equal("5143584", snap.RelatedAdvisories[0].KbNumber);
+                Equal(KbInstallState.NotFound, snap.RelatedAdvisories[0].KbState);
+                Equal(KbInstallState.NotChecked, snap.RelatedAdvisories[1].KbState); // 145705 无 KB
+
+                checker.Installed.Add("5143584");
+                var snap2 = new ScanService(Server2022Reg(), NetFx48Reg(), Files48("4.8.4813.0"),
+                    new FakeIisInspector(), _win, null, checker, null).Scan();
+                Equal(KbInstallState.Installed, snap2.RelatedAdvisories[0].KbState);
+                string report = ReportGenerator.Generate(snap2);
+                True(report.Contains(L.Get("report.section.related")));
+                True(report.Contains("CVE-2026-105519"));
+                True(report.Contains(L.Get("report.related.bothNeeded")));
+            });
+            Run("ScanService 客户端画像：Win11 24H2 客户端用 KB5143579 而非 Server 包", () =>
+            {
+                var reg = new FakeOsRegistry();
+                reg.Values["ProductName"] = "Windows 10 Pro"; // Win11 真机注册表实际值
+                reg.Values["DisplayVersion"] = "24H2";
+                reg.Values["CurrentBuild"] = 26100;
+                var snap = new ScanService(reg, NetFx48Reg(533320), Files48("4.8.9366.0"),
+                    new FakeIisInspector(), _win, null, new FakeKbChecker(), null).Scan();
+                Equal(OsProfile.Win11_24H2_25H2_Server2025, snap.Os.Profile);
+                Equal("5143579", snap.RelatedAdvisories[0].KbNumber);
+            });
+        }
+
+        private static string OobKbOf(OsProfile profile, bool isServer)
+        {
+            var list = RelatedAdvisories.For(profile, true, null, isServer);
+            return list.Count > 0 ? list[0].KbNumber : null;
         }
 
         private static bool HasHan(string text)
@@ -641,7 +1057,11 @@ namespace DotNet.NemesIIS.Hot.Fix.Tests
                     new WindowsOsRegistryReader(),
                     new WindowsNetFxRegistryReader(),
                     new WindowsFileInspector(),
-                    new WindowsIisInspector());
+                    new WindowsIisInspector(),
+                    null,
+                    new WindowsRebootSignalReader(),
+                    new WuaKbInstalledChecker(),
+                    new WindowsFileTextReader());
                 var snap = service.Scan();
                 Console.WriteLine("本机检测成功:");
                 Console.WriteLine(ReportGenerator.Generate(snap));

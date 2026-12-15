@@ -19,6 +19,11 @@ release-staging/
 # WorkBuddy 内部数据（工作记忆等，非项目交付物）
 .workbuddy/
 
+# net/ 本地运营资料，整体不入库（不随仓库分发）：
+#  - 补丁包二进制（GB 级，超出 GitHub 单文件限制，正式分发走 Release/更新目录）
+#  - 真机检测证据与配套脚本/报告（含客户主机名等敏感信息，严禁入库）
+net/
+
 # 操作系统文件
 Thumbs.db
 Desktop.ini

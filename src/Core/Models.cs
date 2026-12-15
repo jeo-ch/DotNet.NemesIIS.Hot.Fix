@@ -138,15 +138,155 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
         /// <summary>最后一次写文件的 UTC 时间（辅助佐证）。</summary>
         public DateTime? FileLastWriteUtc { get; set; }
 
+        /// <summary>
+        /// 交叉核对路径及其文件版本。4.x 为另一体系结构管线（Framework64 ↔ Framework）；
+        /// 3.5 为同目录下的 System.Web.dll（与 mscorwks.dll 同为判定对象，取低者为准）。
+        /// 不存在或读取失败时保持 null，不影响主判定。
+        /// </summary>
+        public string SecondaryFilePath { get; set; }
+        public string SecondaryFileVersion { get; set; }
+        public bool SecondaryFileReadOk { get; set; }
+
+        /// <summary>该分支对应的微软 KB（补丁矩阵给出；已停服 OS 为 null）。</summary>
+        public string KbNumber { get; set; }
+        /// <summary>KB 安装状态核对结果（辅助信号，判定仍以文件版本为准）。</summary>
+        public KbInstallState KbState { get; set; }
+        /// <summary>KB 安装时间（UTC，核对到且能取到时提供）。</summary>
+        public DateTime? KbInstalledDateUtc { get; set; }
+        /// <summary>KB 核对异常/提示的本地化备注（一致且无异常时为 null）。</summary>
+        public string KbNote { get; set; }
+
         public RiskLevel Risk { get; set; }
         /// <summary>本分支在该 OS 上应达到的修复基线版本。</summary>
         public string RequiredVersion { get; set; }
         public string RiskReason { get; set; }
 
+        /// <summary>用于判定的文件版本：主路径与交叉核对路径中较低的可读版本（保守取低）。</summary>
+        public string VerdictFileVersion
+        {
+            get
+            {
+                if (!FileVersionReadOk) return SecondaryFileReadOk ? SecondaryFileVersion : null;
+                if (!SecondaryFileReadOk) return FileVersion;
+                try
+                {
+                    return VersionUtil.Compare(SecondaryFileVersion, FileVersion) < 0
+                        ? SecondaryFileVersion : FileVersion;
+                }
+                catch (ArgumentException)
+                {
+                    // 版本格式异常时退回主路径版本，由判定逻辑统一报错。
+                    return FileVersion;
+                }
+            }
+        }
+
         public override string ToString()
         {
             return string.Format("{0}: file={1} required={2} => {3}",
                 DisplayName, FileVersion, RequiredVersion, Risk);
+        }
+    }
+
+    /// <summary>KB 安装状态核对结果（WUA 本机已安装更新查询，仅作辅助信号）。</summary>
+    public enum KbInstallState
+    {
+        /// <summary>未核对（无核对器或该分支无对应 KB）。</summary>
+        NotChecked,
+        /// <summary>WUA 已安装列表中找到该 KB。</summary>
+        Installed,
+        /// <summary>未找到该 KB（可能已被后续累积更新替代，属正常情形之一）。</summary>
+        NotFound,
+        /// <summary>核对失败（WUA 不可用等），不作任何推断。</summary>
+        CheckFailed
+    }
+
+    /// <summary>旧式路径处理开关姿态（CVE-2026-142748 利用链前提之一）。</summary>
+    public enum LegacyPathHandlingState
+    {
+        /// <summary>无法判定（配置未读取）。</summary>
+        Unknown,
+        /// <summary>未显式设置，按框架默认。</summary>
+        NotSet,
+        /// <summary>被显式开启（UseLegacyPathHandling=true）。</summary>
+        Enabled,
+        /// <summary>被显式关闭（UseLegacyPathHandling=false，临时缓解措施生效）。</summary>
+        Disabled
+    }
+
+    /// <summary>cookieless 会话姿态（利用链 Gadget B 前提）。</summary>
+    public enum CookielessState
+    {
+        /// <summary>无法判定。</summary>
+        Unknown,
+        /// <summary>未启用（默认 cookieless="false" 或未设置）。</summary>
+        Disabled,
+        /// <summary>已启用（true / UseDeviceProfile / AutoPostBack）。</summary>
+        Enabled
+    }
+
+    /// <summary>
+    /// ASP.NET 利用前提的配置姿态（只读检查机器级 web.config）。
+    /// 仅作 posture 参考，不改变风险判定：默认配置即可被利用，
+    /// "没看到开关"不等于安全，站点级配置也可能与机器级不同。
+    /// </summary>
+    public sealed class AspNetConfigInfo
+    {
+        /// <summary>是否成功读取并解析了机器级 web.config。</summary>
+        public bool Checked { get; set; }
+        /// <summary>是否成功读取了 applicationHost.config（需要管理员权限，失败时优雅降级）。</summary>
+        public bool AppHostChecked { get; set; }
+        public LegacyPathHandlingState LegacyPathHandling { get; set; }
+        public CookielessState Cookieless { get; set; }
+        /// <summary>applicationHost.config 中的应用池总数（AppHostChecked 为真时有效）。</summary>
+        public int AppPoolCount { get; set; }
+        /// <summary>managedRuntimeVersion 为空（No Managed Code，不加载 CLR）的应用池数。</summary>
+        public int NoManagedCodePoolCount { get; set; }
+        /// <summary>本地化描述行（扫描时按当前语言生成，含口径说明）。</summary>
+        public List<string> Lines { get; set; }
+
+        public AspNetConfigInfo()
+        {
+            Lines = new List<string>();
+        }
+    }
+
+    /// <summary>单个 KB 的安装状态核对结果（WUA 本机已安装更新查询）。</summary>
+    public sealed class KbCheckResult
+    {
+        public KbInstallState State { get; set; }
+        /// <summary>安装时间（UTC，能取到时提供；WUA 查询失败或未安装时为 null）。</summary>
+        public DateTime? InstalledDateUtc { get; set; }
+    }
+
+    /// <summary>同月相关 IIS/ASP.NET 漏洞提示（本工具主体修复之外的关联风险）。</summary>
+    public sealed class RelatedAdvisory
+    {
+        public string CveId { get; set; }
+        /// <summary>扫描时按当前语言解析的标题。</summary>
+        public string Title { get; set; }
+        /// <summary>对应的带外/关联 KB（无公开 KB 或画像未知时为 null）。</summary>
+        public string KbNumber { get; set; }
+        public string CatalogSearchUrl { get; set; }
+        public string OfficialPageUrl { get; set; }
+        /// <summary>KB 安装状态（无 KB 时保持 NotChecked）。</summary>
+        public KbInstallState KbState { get; set; }
+        /// <summary>本地化备注。</summary>
+        public string Note { get; set; }
+    }
+
+    /// <summary>待重启标志检测结果。补丁安装后若存在待重启标志，
+    /// 已加载旧 System.Web 的 w3wp/CLR 不会自动更换运行时，
+    /// "文件版本达标"不等于"修复已生效"。</summary>
+    public sealed class RebootInfo
+    {
+        public bool RebootPending { get; set; }
+        /// <summary>命中的待重启信号（本地化描述）。</summary>
+        public List<string> Signals { get; set; }
+
+        public RebootInfo()
+        {
+            Signals = new List<string>();
         }
     }
 
@@ -158,6 +298,8 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
         public string W3SvcStatus { get; set; }
         public string AspNetFeatureState { get; set; }
         public string Detail { get; set; }
+        /// <summary>ASP.NET 配置姿态（未注入配置读取器或未注册 ASP.NET 时为 null）。</summary>
+        public AspNetConfigInfo Config { get; set; }
     }
 
     /// <summary>完整检测快照。</summary>
@@ -168,6 +310,10 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
         public OsInfo Os { get; set; }
         public IisInfo Iis { get; set; }
         public List<FrameworkInfo> Frameworks { get; set; }
+        /// <summary>待重启标志检测结果（未注入读取器时为 null）。</summary>
+        public RebootInfo Reboot { get; set; }
+        /// <summary>同月相关 IIS/ASP.NET 漏洞提示（仅在检测到 IIS 时生成）。</summary>
+        public List<RelatedAdvisory> RelatedAdvisories { get; set; }
 
         public bool HasVulnerability
         {
@@ -182,9 +328,19 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
             }
         }
 
+        /// <summary>
+        /// 文件版本全部达标、但仍存在待重启标志：
+        /// 运行中的 w3wp/CLR 仍可能加载旧运行时，修复尚未真正生效，不能宣告"已修复"。
+        /// </summary>
+        public bool AwaitingReboot
+        {
+            get { return !HasVulnerability && Reboot != null && Reboot.RebootPending; }
+        }
+
         public ScanSnapshot()
         {
             Frameworks = new List<FrameworkInfo>();
+            RelatedAdvisories = new List<RelatedAdvisory>();
         }
     }
 

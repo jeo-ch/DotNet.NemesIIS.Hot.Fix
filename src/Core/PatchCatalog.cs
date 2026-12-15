@@ -66,7 +66,10 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
 
         /// <summary>
         /// 判断该 OS 画像是否在微软 2026-12-08 更新矩阵的覆盖范围内。
-        /// Win11 21H2/22H2/23H2 与更早的 LegacyUnsupported 均已停止支持，官方本次无对应更新。
+        /// 已与 learn.microsoft.com 官方 Summary tables（2026-12-08 December cumulative
+        /// update）核对：矩阵仅覆盖 26H2 / 26H1 / 25H2 / 24H2 / Server 2025 / Server 2022 /
+        /// Win10 22H2 / 21H2 / 1809 / 1607。Win11 21H2/22H2/23H2 与更早的
+        /// LegacyUnsupported 均无对应更新（Win11 23H2 的第三方 KB 说法见 patch.note.win11_23h2）。
         /// </summary>
         public static bool IsOutOfSupport(OsProfile profile)
         {
@@ -129,6 +132,15 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
                 plan.SuggestedFileName = null;
                 plan.RequiresRestart = false;
                 plan.Note = L.Get("patch.note.unsupported");
+                // 口径差异提示（经与微软官方 2026-12-08 更新矩阵核对）：
+                //  - Win11 23H2：第三方分析提及 KB5137286（另有资料映射到 KB5137282），
+                //    但官方矩阵未包含 23H2，且 KB5137286 的支持页并非指向本更新；
+                //  - 更旧的 Windows（Server 2012/2012 R2 等）：官方受影响产品清单未包含，
+                //    但第三方研究已确认可复现该漏洞——同样无补丁可用。
+                if (profile == OsProfile.Win11_23H2)
+                    plan.Note += "\r\n" + L.Get("patch.note.win11_23h2");
+                else if (profile == OsProfile.LegacyUnsupported)
+                    plan.Note += "\r\n" + L.Get("patch.note.legacyScope");
                 return plan;
             }
 

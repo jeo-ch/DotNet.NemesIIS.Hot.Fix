@@ -36,7 +36,7 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
         }
 
         /// <summary>去掉 HKEY_LOCAL_MACHINE\ 前缀，OpenSubKey 只接受子键路径。</summary>
-        private static string NormalizePath(string keyPath)
+        internal static string NormalizePath(string keyPath)
         {
             if (string.IsNullOrEmpty(keyPath)) return keyPath;
             string p = keyPath.TrimStart('\\');
@@ -207,6 +207,48 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
                 return File.Exists(aspnetFilter) ? L.Get("service.enabled") : L.Get("service.disabled");
             }
             catch (Exception) { return L.Get("service.unknown"); }
+        }
+    }
+
+    /// <summary>基于真实注册表的待重启信号读取器（只读，免提权）。</summary>
+    public sealed class WindowsRebootSignalReader : IRebootSignalReader
+    {
+        public bool KeyExists(string keyPath)
+        {
+            try
+            {
+                using (var key = Registry.LocalMachine.OpenSubKey(WindowsOsRegistryReader.NormalizePath(keyPath)))
+                    return key != null;
+            }
+            catch (SecurityException) { return false; }
+            catch (UnauthorizedAccessException) { return false; }
+        }
+
+        public bool ValueExists(string keyPath, string valueName)
+        {
+            try
+            {
+                using (var key = Registry.LocalMachine.OpenSubKey(WindowsOsRegistryReader.NormalizePath(keyPath)))
+                {
+                    if (key == null) return false;
+                    return key.GetValue(valueName) != null;
+                }
+            }
+            catch (SecurityException) { return false; }
+            catch (UnauthorizedAccessException) { return false; }
+        }
+    }
+
+    /// <summary>基于真实文件系统的配置文件文本读取器（读取失败/无权限返回 null，调用方优雅降级）。</summary>
+    public sealed class WindowsFileTextReader : IFileTextReader
+    {
+        public string ReadAllText(string path)
+        {
+            try
+            {
+                return File.Exists(path) ? File.ReadAllText(path) : null;
+            }
+            catch (Exception) { return null; }
         }
     }
 }
