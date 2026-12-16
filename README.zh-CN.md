@@ -20,6 +20,8 @@
 
 > 这三条原则同样显示在工具的「说明」页和「修复方案」页，确保在决策时一目了然。
 
+**补充：web.config 临时缓解。** 当机器暂时无法打补丁、或运行的是已停止支持的 OS 时，运行在 **CLR 4.0** 应用池中的 ASP.NET 应用可在 `web.config` 中设置 `<httpRuntime targetFramework="4.6.2" />`（或更高，但不超过已装版本）来关闭旧版路径处理，从而降低暴露面。这**只是临时缓解，绝不能替代补丁**；**对 .NET 3.5 / CLR 2.0 完全无效**；且必须先灰度测试。完整步骤见：[用 Web.Config 临时缓解 NemesIIS](docs/web-config-mitigation.zh-CN.md)。
+
 ## 正确的检测口径（本工具的核心）
 
 判定是否已修复**必须看文件版本**，而不是注册表的 `Version` 字符串（后者是运行时版本，会误判——实测有机器注册表显示 `4.8.10008`，文件版本却是 `4.8.10011.0`）。
@@ -136,18 +138,19 @@
    - ② 在线下载补丁包 → 校验微软签名 → 静默安装（粘贴官方直链）；
    - ③ 离线导入本地包 → 校验签名 → 静默安装（适用于禁网服务器）。
 4. **权限模型**：检测免提权；仅安装时按需 UAC 提权。
+<<<<<<< HEAD
 5. **重启纪律（待重启检测）**：检测 CBS `RebootPending`、WU `RebootRequired`、`PendingFileRenameOperations` 三类规范信号。文件版本达标但存在待重启标志时，结论降级为「待重启生效」而不是「已修复」——w3wp 中已加载的旧运行时不会自己更换，跳过重启等于假修复。
 6. **KB 安装状态交叉核对**：通过 WUA 本机已安装更新查询（`IsInstalled=1`，不联网）核对分支 KB 是否已装（含安装时间）。仅作辅助信号：版本达标但查无 KB → 提示可能已被后续累积更新替代；KB 已装但版本未达标 → 异常告警（装错包/部分安装/被回退）。判定永远以文件版本为准。核对通道按 WUA → WMI QFE → **CBS 组件存储注册表** 三级回退（WUA/WMI 双坏的真机上仍能看见"已登记安装"；CBS 通道保守语义：仅 `CurrentState=0x70`(Installed) 报已装，Superseded/Staged 等状态一律按未安装处理，宁可漏报不误报）。核对在独立后台线程执行并带 **5 秒超时保护**（WUA/WMI 组件无响应时自动降级为"核对失败/超时"，绝不卡死界面），整个扫描同样在后台线程运行。
 7. **ASP.NET 配置姿态（利用前提参考）**：只读检查机器级 web.config 的 `UseLegacyPathHandling` 开关与 cookieless 会话设置；可读取 applicationHost.config 时附带应用池统计（含 No Managed Code 池数）。无权限时优雅降级。仅作 posture 参考，不改变风险判定。
 8. **关联风险提示**：检测到 IIS 时提示同月相互独立的漏洞——CVE-2026-105519（IIS 访问限制绕过，2026-12-10 带外更新，**已在野利用**，按 OS 画像给出带外 KB 并核对安装状态）、CVE-2026-145705（IIS2Bleed，随月度更新修复）、CVE-2026-118158（同批 Exchange RCE）。微软官方明确：12-08 的 .NET 更新与 12-10 的 IIS 带外更新**两者都装才算全面防护**。
-9. **复验报告**：一键重新检测并导出文本报告（含重启状态、KB 核对、配置姿态、关联风险各节）。
-10. **中英双语**：同一个 EXE 内置两套字符串表，界面右下角可随时切换；默认按系统 UI 区域自动选择。也可用命令行强制：`DotNet.NemesIIS.Hot.Fix.exe --lang=en` / `--lang=zh`。切换语言不会丢失日志、扫描结果与当前步骤。
+9. **复验报告**：一键重新检测并导出文本报告（含重启状态、KB 核对、配置姿态、关联风险各节）。报告结论三分支：有 Vulnerable → 受影响；否则存在 Unknown 分支 → 「无法判定」（全 Unknown 的快照不会输出"安全"）。
+10. **中英双语**：同一个 EXE 内置两套字符串表，界面右下角可随时切换；默认按系统 UI 区域自动选择。也可用命令行强制：`DotNet.NemesIIS.Hot.Fix.exe --lang=en` / `--lang=zh`（大小写不敏感，参数可任意顺序）。切换语言不会丢失日志、扫描结果与当前步骤。`--demo` 参数以内置示例数据启动（模拟主机 WEB-SRV-01 / Windows Server 2022，.NET 4.8 与 3.5 均判定受影响）：加载后自动扫描并禁用全部修复动作，适合截图与文档演示。`--tab=N` 与 `--shot=路径` 为配套演示辅助参数（直落指定页 / 自绘保存整窗位图）。
 11. **安装诊断与"已安装"保护**（真机反馈驱动）：wusa/WUA 退出码映射为可操作原因——0x80240017 不适用（架构/分支/OS/已被覆盖）、0x240006 已安装（提示重启复验）、0x800F0823 SSU 过旧（先装 KB5134638 等）；WUA COM 不可用（服务被禁/损坏，表现为"调用的目标发生了异常"）时解包真实 HRESULT 并附 wuauserv 服务状态提示，KB 核对自动回退 WMI `Win32_QuickFixEngineering`（与"卸载或更改程序"列表同源）；核出 KB 已安装但版本未达基线时，修复入口拦截重复安装并引导"重启→复验"（方案页/报告/对话框三处提示）；本地补丁导入直接在原路径验签安装，不再复制进临时目录（规避会话级 TEMP 子目录缺失与大包占满系统盘）。
 12. **关于页**：第 6 个标签页介绍本程序、显示程序集版本，并提供本工具与 Wangcaisoft.DotNet.Util 的 GitHub 仓库、NuGet 包、微软 CVE/公告等可点击链接。窗口图标取自 Wangcaisoft.DotNet.Util 的 NuGet 图标，已嵌入单个 exe。
 
 ## 界面截图
 
-界面中英双语，下面为中文截图（每张下方附英文版链接）。其中环境检测页为**真实 Windows Server 2025 服务器**的检测结果，其余页面为演示用示例数据；均非对你主机的检测结果。
+界面中英双语，下面为中文截图（每张下方附英文版链接）。所有截图均为 `--demo` 演示模式下的运行画面：内置示例数据模拟了一台典型易受攻击主机（**WEB-SRV-01 / Windows Server 2022 21H2**，IIS + ASP.NET 已注册，.NET 4.8 与 3.5 均低于修复基线），非对你主机的真实检测结果。
 
 **步骤 1 — 说明页**
 
@@ -159,7 +162,7 @@
 ![环境检测（中文）](docs/screenshots/02-scan-zh.png)
 [English version](docs/screenshots/02-scan-en.png)
 
-真实服务器（Windows Server 2025 24H2）的检测结果：.NET Framework 3.5 被判定为**受影响**（文件版本低于修复基线），4.8 为**安全**；色块区分风险，并列出 OS 画像、IIS/ASP.NET 状态及每项的判定依据。
+`--demo` 内置示例数据：Windows Server 2022（21H2）上 .NET Framework 3.5 与 4.8 均被判定为**受影响**（文件版本低于修复基线）；色块区分风险，并列出 OS 画像、IIS/ASP.NET 状态及每项的判定依据。真实扫描时同一版式展示的是你自己机器的数据。
 
 **步骤 3 — 修复方案（按 OS + .NET 版本匹配 KB）**
 
@@ -197,12 +200,12 @@ dotnet build DotNet.NemesIIS.Hot.Fix.sln -c Release
 
 ```bash
 cd src/Tests/bin/Release/net462
-DotNet.NemesIIS.Hot.Fix.Tests.exe                   # 136 项单元/逻辑测试
+DotNet.NemesIIS.Hot.Fix.Tests.exe                   # 151 项单元/逻辑测试
 DotNet.NemesIIS.Hot.Fix.Tests.exe --smoke           # 真机只读冒烟（中文报告）
 DotNet.NemesIIS.Hot.Fix.Tests.exe --smoke --lang=en # 真机只读冒烟（英文报告）
 ```
 
-测试覆盖：版本数值比较（含 `built by` 后缀、字典序陷阱、各阈值边界）、补丁矩阵全部 OS×分支组合完整性、26H1/26H2 特例、OS 构建号映射、32/64 位注册表视图、多版本共存、文件版本读取失败的保守判定、就地升级纠正分支、IIS 状态、wusa/NDP 安装命令与全部退出码分支（0/3010/1641/1223/5）、端到端扫描与方案生成、报告输出、签名校验失败路径；**OS 覆盖审计回归**：26300/28000 无版本标签按 26H2 保守判定并标记不确定、有标签则精确判定、Server 2025 不被 24H2 标签覆盖、22H2 用构建号消歧、Win11 21H2/22H2/23H2 与旧版 Windows 判为已停服且无 KB、画像不确定时 4.8.1 用保守基线；**双路径/双文件判定**：4.x Framework64/Framework 的 System.Web.dll 取低、3.5 以 System.Web.dll 主判（mscorwks 仅交叉警示、滞后时给服务不一致提示）、交叉文件缺失不影响主判定；**重启纪律**：三信号任一命中即待重启、版本达标+待重启→`AwaitingReboot` 且报告不宣告已修复、未注入读取器时省略该节；**KB 交叉核对**：四状态（未核对/已安装/未找到/核对失败）+ 安装时间入报告 + 两类异常提示 + WUA 不可用绝不误判；**配置姿态**：开关/cookieless 解析、applicationPools 节内应用池统计、不可读时口径说明、仅 ASP.NET 已注册时检查；**关联漏洞**：全画像带外 KB 映射（含已核实的 KB5143584/KB5143580）、停服画像无 KB 提示、端到端 KB 状态核对；**停服口径注释**：23H2 的 KB5137286 差异提示、LegacyUnsupported 的 2012/2012R2 影响范围提示；**本地化专项**：中英键集合完全一致、无 `!!key!!` 漏译占位符、英文词条无中文字符、英文模式下核心判定/报告输出无中文、按系统区域自动选语言。核心逻辑全部通过注入假实现测试，并与 UI 编译同一份源码。
+测试覆盖：版本数值比较（含 `built by` 后缀、字典序陷阱、各阈值边界）、补丁矩阵全部 OS×分支组合完整性、26H1/26H2 特例、OS 构建号映射、32/64 位注册表视图、多版本共存、文件版本读取失败的保守判定、就地升级纠正分支、IIS 状态、ASP.NET 注册双口径判定（注册表 + applicationHost.config 处理映射三态）、wusa/NDP 安装命令与全部退出码分支（0/3010/1641/1223/5/2359302，其中 1223 覆盖“进程未启动”的真实 UAC 取消场景、2359302 为已安装）、报告结论三分支（受影响/无法判定/安全，全 Unknown 不输出安全结论）、端到端扫描与方案生成、报告输出、签名校验失败路径；**双路径/双文件判定**：4.x Framework64/Framework 的 System.Web.dll 取低、3.5 以 System.Web.dll 主判（mscorwks 仅交叉警示、滞后时给服务不一致提示）、交叉文件缺失不影响主判定；**重启纪律**：三信号任一命中即待重启、版本达标+待重启→`AwaitingReboot` 且报告不宣告已修复、未注入读取器时省略该节；**KB 交叉核对**：四状态（未核对/已安装/未找到/核对失败）+ 三级回退（WUA → WMI QFE → CBS 注册表）+ 安装时间入报告 + 两类异常提示 + WUA/CBS 不可用绝不误判 + 5 秒超时保护；**配置姿态**：开关/cookieless 解析、applicationPools 节内应用池统计、不可读时口径说明、仅 ASP.NET 已注册时检查；**关联漏洞**：全画像带外 KB 映射（含已核实的 KB5143584/KB5143580）、停服画像无 KB 提示、端到端 KB 状态核对；**停服口径注释**：23H2 的 KB5137286 差异提示、LegacyUnsupported 的 2012/2012R2 影响范围提示；**OS 覆盖审计回归**：26300/28000 无版本标签按 26H2 保守判定并标记不确定、有标签则精确判定、Server 2025 不被 24H2 标签覆盖、22H2 用构建号消歧、Win11 21H2/22H2/23H2 与旧版 Windows 判为已停服且无 KB、画像不确定时 4.8.1 用保守基线；**本地化专项**：中英键集合完全一致、无 `!!key!!` 漏译占位符、英文词条无中文字符、英文模式下核心判定/报告输出无中文、按系统区域自动选语言。核心逻辑全部通过注入假实现测试，并与 UI 编译同一份源码。
 
 **已通过本机真机冒烟**：正确识别为 26H2 画像、4.8.1 文件版本 `4.8.10011.0` 判定为安全（同时验证了注册表 `4.8.10008` 的误导被正确规避）。
 
@@ -230,7 +233,7 @@ src/
 
 - **版本号格式**：`主版本.次版本.年份.MMDD`（与 NewLife.Core / Wangcaisoft.DotNet.Util 同款日期式方案），例如 `1.0.2026.1213`。版本在构建时按 UTC 日期自动生成，写入 exe 的 `AssemblyVersion` / `FileVersion` / `InformationalVersion`；`InformationalVersion` 还会带上 git commit hash。
 - **程序图标**：WinForms 图标取自 [Wangcaisoft.DotNet.Util](https://www.nuget.org/packages/Wangcaisoft.DotNet.Util) 的 NuGet 包图标（`logo.128.png`），已转换为多尺寸 `.ico`（16/32/48/64/128）并嵌入单个 exe——构建与运行时仍为**零第三方 NuGet 依赖**。
-- **自动发布**：推送 `v*` 标签（如 `git tag v1.0.2026.1213 && git push origin v1.0.2026.1213`）会触发 `.github/workflows/release.yml`：在 Windows runner 上构建→跑自测→把 zip（单 exe + 双语 README + `LICENSE` + 双语截图 `docs/screenshots/` + .NET 3.5 移除指南 + SHA256）发布到 **GitHub Releases**。tag 中的版本号会注入 exe，确保 Release 名称与二进制版本一致。
+- **自动发布**：推送 `v*` 标签（如 `git tag v1.0.2026.1213 && git push origin v1.0.2026.1213`）会触发 `.github/workflows/release.yml`：在 Windows runner 上构建→跑自测→把 zip（单 exe + 双语 README + `LICENSE` + 双语截图 `docs/screenshots/` + .NET 3.5 移除指南与 web.config 缓解指南 + SHA256）发布到 **GitHub Releases**。tag 中的版本号会注入 exe，确保 Release 名称与二进制版本一致。
 - 本地 `publish/` 目录不再入库，正式二进制只从 GitHub Releases 获取。
 
 ```bash

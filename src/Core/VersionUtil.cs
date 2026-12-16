@@ -10,6 +10,12 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
     /// </summary>
     public static class VersionUtil
     {
+        /// <summary>提取版本字符串开头 1~4 段数字部分的正则；static + Compiled，避免每次调用重建。</summary>
+        private static readonly System.Text.RegularExpressions.Regex LeadingVersion =
+            new System.Text.RegularExpressions.Regex(
+                @"^\d+(\.\d+){0,3}(?=\s|$)",
+                System.Text.RegularExpressions.RegexOptions.Compiled);
+
         /// <summary>
         /// 将版本字符串解析为 4 段整数数组；失败返回 null。
         /// 容错：允许 1~4 段，允许首尾空白，允许前导 'v'/'V'。
@@ -26,7 +32,7 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
             //   "4.8.4813.0 built by: NET48REL1LAST_C"
             // 用正则提取开头的数字.数字.数字.数字（或 1~4 段）部分；若开头就是非法字符则返回 null。
             // 后缀必须以空白或字符串结尾开始，避免把 "4.8.x.1" 截断成 "4.8"。
-            var match = System.Text.RegularExpressions.Regex.Match(s, @"^\d+(\.\d+){0,3}(?=\s|$)");
+            var match = LeadingVersion.Match(s);
             if (!match.Success) return null;
             s = match.Value;
 

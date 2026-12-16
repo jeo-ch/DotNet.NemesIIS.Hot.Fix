@@ -17,14 +17,15 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
         {
             var result = new WuaSearchResult();
             if (string.IsNullOrWhiteSpace(kbNumber)) return result;
+            object session = null, searcher = null, searchResult = null, updates = null;
             try
             {
-                object session = Activator.CreateInstance(Type.GetTypeFromProgID("Microsoft.Update.Session"));
-                object searcher = Invoke(session, "CreateUpdateSearcher");
+                session = Activator.CreateInstance(Type.GetTypeFromProgID("Microsoft.Update.Session"));
+                searcher = Invoke(session, "CreateUpdateSearcher");
                 // KBArticleID 查询语法由 WUA 支持，只返回适用且未安装的更新
                 string query = "IsInstalled=0 and KBArticleID='" + kbNumber + "'";
-                object searchResult = Invoke(searcher, "Search", query);
-                object updates = Get(searchResult, "Updates");
+                searchResult = Invoke(searcher, "Search", query);
+                updates = Get(searchResult, "Updates");
                 int count = Convert.ToInt32(Get(updates, "Count"));
                 result.FoundCount = count;
                 if (count > 0)
@@ -32,12 +33,16 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
                     object first = Index(updates, 0);
                     result.FirstTitle = Convert.ToString(Get(first, "Title"));
                 }
-                ReleaseCom(searchResult); ReleaseCom(searcher); ReleaseCom(session);
             }
             catch (Exception ex)
             {
                 // 解包 TargetInvocationException 并附服务状态提示，避免只报"调用的目标发生了异常"。
                 result.Error = DescribeFailure(ex) + ServiceHintSuffix();
+            }
+            finally
+            {
+                // updates 原实现漏释放；且异常路径下也需要释放已创建的 COM 对象
+                ReleaseCom(updates); ReleaseCom(searchResult); ReleaseCom(searcher); ReleaseCom(session);
             }
             return result;
         }
@@ -48,7 +53,7 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
         public InstallResult Install(string kbNumber, IProgress<string> progress)
         {
             var result = new InstallResult();
-            object session = null, searcher = null, searchResult = null, updates = null, installer = null;
+            object session = null, searcher = null, searchResult = null, updates = null, installer = null, job = null;
             try
             {
                 if (progress != null) progress.Report(L.Get("wua.connecting") + kbNumber + " ...");
@@ -66,11 +71,18 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
                     return result;
                 }
 
-                if (progress != null) progress.Report(L.Get("wua.found") + count + L.Get("wua.foundTail"));
+                // 搜索命中信息直接由 Install 汇报：调用方（UI）无需再单独执行一次
+                // 相同的 WQL 全量搜索（WUA 全量搜索耗时可达数十秒，重复执行翻倍）。
+                string firstTitle = Convert.ToString(Get(Index(updates, 0), "Title"));
+                if (progress != null)
+                {
+                    progress.Report(L.Get("wua.found") + count + L.Get("wua.foundTail") +
+                                    (string.IsNullOrEmpty(firstTitle) ? string.Empty : ": " + firstTitle));
+                }
                 installer = Invoke(updates, "CreateUpdateInstaller");
                 Set(installer, "IsForced", false);
                 // 异步安装以便回调进度；这里用同步等待获取结果，WUA 会在内部处理下载。
-                object job = Invoke(installer, "Install");
+                job = Invoke(installer, "Install");
                 int hresult = Convert.ToInt32(Get(job, "ResultCode"));
                 // 0=成功, 1=成功需重启, 2=失败, 3=中止
                 switch (hresult)
@@ -111,7 +123,8 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
             }
             finally
             {
-                ReleaseCom(installer); ReleaseCom(updates); ReleaseCom(searchResult); ReleaseCom(searcher); ReleaseCom(session);
+                // job（IInstallationJob）原实现漏释放，COM 引用泄漏
+                ReleaseCom(job); ReleaseCom(installer); ReleaseCom(updates); ReleaseCom(searchResult); ReleaseCom(searcher); ReleaseCom(session);
             }
             return result;
         }

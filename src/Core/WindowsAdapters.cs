@@ -151,10 +151,12 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
         {
             try
             {
-                // W3SVC 服务存在即视为安装了 IIS（无论是否运行）
                 using (var sc = new ServiceController("W3SVC"))
                 {
-                    ServiceControllerStatus st = sc.Status;
+                    // W3SVC 服务存在即视为安装了 IIS（无论是否运行）；
+                    // 服务不存在时访问 Status 会抛异常 → 走注册表 InetSrv 兜底判断。
+                    // （原实现把 Status 赋给未使用的局部变量，触发 CS0219 警告。）
+                    sc.Status.ToString();
                     return true;
                 }
             }
@@ -170,9 +172,28 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
             }
         }
 
+        /// <summary>
+        /// ASP.NET 是否注册进 IIS（B6 双口径）：
+        ///  1) 注册表 ASP.NET 键存在 → 机器上装过 ASP.NET（必要条件）；
+        ///  2) applicationHost.config 中存在 ASP.NET 处理程序映射 → 真正挂载进 IIS（充分条件）。
+        /// 原实现只查注册表键，把"装过 ASP.NET"误报为"已注册"，暴露面判定偏激进。
+        /// 配置读取失败时退回注册表口径（fail-open，避免环境异常导致误报"未注册"）。
+        /// </summary>
         public bool IsAspNetRegistered()
         {
-            // 检查 ASP.NET 是否是 IIS 的处理程序映射之一（通过注册表 ASP.NET 键）
+            if (!AspNetRegistryKeyExists()) return false;
+            bool? mapped = IsAspNetMappedInConfigFile(HostConfigPath());
+            return mapped ?? true;
+        }
+
+        private static string HostConfigPath()
+        {
+            string winDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+            return Path.Combine(winDir, "system32", "inetsrv", "config", "applicationHost.config");
+        }
+
+        private static bool AspNetRegistryKeyExists()
+        {
             try
             {
                 using (var key = Registry.LocalMachine.OpenSubKey(
@@ -187,6 +208,21 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
                 }
             }
             catch (Exception) { return false; }
+        }
+
+        /// <summary>
+        /// 检查 IIS applicationHost.config 是否包含 ASP.NET 处理程序映射。
+        /// 返回 true=已挂载；false=配置可读但无映射；null=配置缺失/读取失败（无法判定）。
+        /// 判定逻辑在 <see cref="AspNetHandlerMap"/>（纯逻辑、可独立测试），本方法只做文件读取。
+        /// </summary>
+        internal static bool? IsAspNetMappedInConfigFile(string path)
+        {
+            if (string.IsNullOrEmpty(path) || !File.Exists(path)) return null;
+            try
+            {
+                return AspNetHandlerMap.Check(File.ReadAllText(path));
+            }
+            catch (Exception) { return null; }
         }
 
         public string GetW3SvcStatus()

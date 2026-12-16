@@ -105,6 +105,7 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
             Add("ui.tab.report", "5 · 复验报告", "5 · Verification Report");
             Add("ui.tab.about", "6 · 关于", "6 · About");
             Add("ui.ready.log", "工具已就绪。点击【开始检测】评估本机 CVE-2026-142748 漏洞情况。", "Tool is ready. Click Start Scan to assess this machine for CVE-2026-142748.");
+            Add("ui.demo.log", "【演示模式】本页数据为内置示例（模拟主机 WEB-SRV-01 / Windows Server 2022），非本机真实检测结果；修复动作已禁用。", "[Demo mode] All data on these pages is built-in sample data (simulated host WEB-SRV-01 / Windows Server 2022), NOT a real scan of this machine; fix actions are disabled.");
             Add("ui.privilege.admin", "● 当前：管理员权限", "● Current: Administrator");
             Add("ui.privilege.user", "○ 当前：普通权限（安装时将请求提权）", "○ Current: Standard user (elevation will be requested on install)");
             Add("ui.notScanned", "尚未检测", "Not scanned yet");
@@ -122,10 +123,10 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
             Add("ui.principles.body",
                 "① 优先用 Windows Update 并更新到最新——把所有补丁打齐。\r\n" +
                 "② IIS 中不再使用的 .NET 2/3.5：从 IIS 移除，而不是打补丁。\r\n" +
-                "③ 官方已停止更新支持的系统：只能升级 OS，WAF 只是临时缓解。",
+                "③ 官方已停止更新支持的系统：根治只能升级 OS；升级前 CLR 4.0 的 ASP.NET 应用可用 web.config（targetFramework≥4.6.2）临时缓解，对 .NET 3.5 无效，详见说明页。",
                 "① Prefer Windows Update and update to the latest — apply ALL patches.\r\n" +
                 "② Unused .NET 2/3.5 in IIS: remove it from IIS instead of patching.\r\n" +
-                "③ OS with no more Microsoft updates: upgrade the OS; WAF is only temporary.");
+                "③ OS with no more Microsoft updates: upgrade the OS to fix it for good; until then CLR 4.0 ASP.NET apps may use a temporary web.config (targetFramework>=4.6.2) mitigation — ineffective for .NET 3.5, see Overview.");
             Add("ui.plan.col.branch", "分支", "Branch");
             Add("ui.plan.col.current", "当前版本", "Current");
             Add("ui.plan.col.required", "目标基线", "Target Baseline");
@@ -168,7 +169,8 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
                 "────────────────────────────────────────────────────\r\n" +
                 "① 优先用 Windows Update 并更新到最新——把所有补丁打齐。\r\n" +
                 "② IIS 中不再使用的 .NET 2/3.5：从 IIS 移除，而不是打补丁。\r\n" +
-                "③ 官方已停止更新支持的系统：只能升级 OS，WAF 只是临时缓解。\r\n\r\n" +
+                "③ 官方已停止更新支持的系统：根治只能升级 OS。\r\n" +
+                "补充：暂时无法打补丁或 OS 已停服时，CLR 4.0 的 ASP.NET 应用可在 web.config 设 targetFramework≥4.6.2 临时缓解；这只是缓解而非补丁，对 .NET 3.5 无效，改前先灰度验证。详见 docs/web-config-mitigation.zh-CN.md。\r\n\r\n" +
                 "使用建议\r\n" +
                 "────────────────────────────────────────────────────\r\n" +
                 "· 检测本身不需要管理员权限；只有安装补丁时才会请求 UAC 提权。\r\n" +
@@ -196,7 +198,8 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
                 "────────────────────────────────────────────────────\r\n" +
                 "① Prefer Windows Update and update to the latest — apply ALL patches.\r\n" +
                 "② Unused .NET 2/3.5 in IIS: remove it from IIS instead of patching.\r\n" +
-                "③ OS with no more Microsoft updates: upgrade the OS; WAF is only temporary.\r\n\r\n" +
+                "③ OS with no more Microsoft updates: upgrade the OS to fix it for good.\r\n" +
+                "Supplement: when patching is not possible right now or the OS is out of support, CLR 4.0 ASP.NET apps can set targetFramework>=4.6.2 in web.config as a temporary mitigation. It is a mitigation, NOT a patch, does not work for .NET 3.5, and must be tested in staging first. See docs/web-config-mitigation.md.\r\n\r\n" +
                 "Recommendations\r\n" +
                 "────────────────────────────────────────────────────\r\n" +
                 "· Scanning needs no administrator rights; elevation is requested only when installing an update.\r\n" +
@@ -234,6 +237,8 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
 
             // ---------- UI 消息与对话框 ----------
             Add("msg.selectPlan", "请先选择一个修复方案。", "Please select a fix plan first.");
+            Add("msg.demoTitle", "演示模式", "Demo mode");
+            Add("msg.demoFixBlocked", "当前为演示模式（--demo）：页面数据为内置示例，非本机真实状态，已禁用下载/安装等修复动作。\r\n\r\n对本机执行修复请去掉 --demo 参数后重新启动工具。", "Demo mode (--demo) is active: page data is built-in sample data, not the real state of this machine. Download/install actions are disabled.\r\n\r\nTo fix this machine, restart the tool without --demo.");
             Add("msg.scanDoneLog", "检测完成：", "Scan complete: ");
             Add("msg.foundVulnerable", "发现受影响的 .NET 分支", "Affected .NET branches found");
             Add("msg.noVulnerable", "未发现受影响分支", "No affected branch found");
@@ -279,10 +284,6 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
             Add("msg.reverifyAsk", "修复流程已结束，是否立即重新检测以复验？", "The fix workflow finished. Rescan now to verify?");
             Add("dlg.reverify", "复验", "Verification");
             Add("progress.wuaSearch", "正在通过 Windows Update 搜索 KB", "Searching Windows Update for KB");
-            Add("msg.wuaSearchHint", "WUA 搜索提示: ", "WUA search note: ");
-            Add("msg.wuaFound", "WUA 找到 ", "WUA found ");
-            Add("msg.wuaFoundSuffix", " 个匹配更新", " matching updates");
-            Add("progress.wuaInstall", "正在下载并安装更新...", "Downloading and installing the update...");
             Add("msg.restartNeeded", "注意：需要重启服务器（或至少重启 IIS）后修复才会生效。", "Note: restart the server (or at least IIS) for the fix to take effect.");
             Add("progress.done", "完成", "Done");
             Add("progress.acquire", "正在获取补丁包...", "Acquiring the update package...");
@@ -321,6 +322,7 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
             Add("report.verdict", "      判定: ", "      Verdict: ");
             Add("report.section.conclusion", "【总体结论】", "[Overall Conclusion]");
             Add("report.vulnerable", "  检测到受漏洞影响的 .NET Framework 分支，请尽快安装对应安全更新并重启。", "  Affected .NET Framework branches detected. Install the matching security updates and restart as soon as possible.");
+            Add("report.unknownBranches", "  存在无法判定的分支（见上方“无法判定”项），不能确认安全，请人工核对后重新检测。", "  Some branches could not be determined (see the Unknown verdicts above); safety is NOT confirmed. Verify manually and rescan.");
             Add("report.safe", "  未检测到受漏洞影响的分支。", "  No affected branch detected.");
             Add("report.note", "说明：以 System.Web.dll / mscorwks.dll 文件版本为判定依据，注册表 Version 仅作参考。", "Note: the file version of System.Web.dll / mscorwks.dll is the basis for judgment; the registry Version value is informational only.");
             Add("risk.safe", "安全", "Patched");
@@ -336,7 +338,6 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
             Add("os.server.17763", "Server 构建号 17763 段", "Server build 17763 range");
             Add("os.server.14393", "Server 构建号 14393 段", "Server build 14393 range");
             Add("os.server.unknown", "无法识别的 Server 构建号 ", "Unrecognized Server build ");
-            Add("os.ge28000", "构建号 >= 28000（26H1/26H2 段）", "Build >= 28000 (26H1/26H2 range)");
             Add("os.dv24H2", " 判定为 24H2/25H2（与 Server 2025 共用阈值）", " resolved as 24H2/25H2 (shares threshold with Server 2025)");
             Add("os.dv23H2", " 判定为 23H2（官方本次更新未覆盖）", " resolved as 23H2 (not covered by this update)");
             Add("os.build11", "构建号判定为 Windows 11", "build indicates Windows 11");
@@ -410,6 +411,7 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
             Add("install.startFail", "无法启动安装进程: ", "Could not start the installer process: ");
             Add("install.uacCancel", "用户取消了管理员授权（UAC），未安装。", "The user cancelled administrator authorization (UAC); nothing was installed.");
             Add("install.success", "更新安装成功。", "Update installed successfully.");
+            Add("install.already", "该更新已安装，无需重复安装。", "The update is already installed; no need to install it again.");
             Add("install.restart", "更新安装成功，但需要重启才能使修复生效。", "Update installed successfully; a restart is required for the fix to take effect.");
             Add("install.fail", "安装失败，退出码 {0}（0x{1:X8}）。{2}", "Installation failed, exit code {0} (0x{1:X8}). {2}");
             Add("install.notApplicable", "更新不适用于此系统（0x80240017）。常见原因：① 包架构不符（x64/x86/arm64）；② 本机未安装该包覆盖的 .NET 分支（各分支对应 KB 见【修复方案】页；如 KB5137295 官方前置为“已装 .NET Framework 4.8”，无 4.8 的机器报不适用属正确行为）；③ OS 版本不符；④ 已被后续累积更新覆盖（此时文件版本应已达基线，请对照检测报告）；⑤ OS 基线过旧：2016/1607 官方前置要求已装 2025-07-08 或之后发布的 Windows 更新（如 KB5062560），否则本包判不适用；⑥ 服务栈（SSU）过旧——Server 2016 请先装 KB5134638（≥10.0.14393.9773）。", "The update is not applicable to this system (0x80240017). Common causes: (1) wrong package architecture (x64/x86/arm64); (2) the .NET branches covered by this package are not installed (see the Fix Plan page for the KB matching each branch; e.g. KB5137295 officially requires .NET Framework 4.8 - \"not applicable\" on machines without 4.8 is correct behavior); (3) OS version mismatch; (4) already covered by a later cumulative update (in which case file versions should already meet the baseline - verify against the scan report); (5) OS baseline too old: on 2016/1607 the official prerequisite is a Windows update released on or after July 8, 2025 (e.g. KB5062560), otherwise this package is judged not applicable; (6) the servicing stack (SSU) is too old - on Server 2016 install KB5134638 (>=10.0.14393.9773) first.");

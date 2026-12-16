@@ -75,12 +75,15 @@ jobs:
           Copy-Item README.md "$stage/README.md"
           Copy-Item README.zh-CN.md "$stage/README.zh-CN.md"
           Copy-Item LICENSE "$stage/LICENSE"
-          # README 内嵌 docs/screenshots/*.png 与 docs/remove-dotnet35-from-iis*.md 相对路径，
-          # 必须按同结构打进 zip，否则 Release 包里的图片与指南链接全断。
+          # README 内嵌 docs/screenshots/*.png 与 docs/remove-dotnet35-from-iis*.md /
+          # docs/web-config-mitigation*.md 相对路径，必须按同结构打进 zip，
+          # 否则 Release 包里的图片与指南链接全断。
           New-Item -ItemType Directory -Force -Path "$stage/docs" | Out-Null
           Copy-Item docs/screenshots "$stage/docs/screenshots" -Recurse
           Copy-Item docs/remove-dotnet35-from-iis.md "$stage/docs/remove-dotnet35-from-iis.md"
           Copy-Item docs/remove-dotnet35-from-iis.zh-CN.md "$stage/docs/remove-dotnet35-from-iis.zh-CN.md"
+          Copy-Item docs/web-config-mitigation.md "$stage/docs/web-config-mitigation.md"
+          Copy-Item docs/web-config-mitigation.zh-CN.md "$stage/docs/web-config-mitigation.zh-CN.md"
           $zip = "DotNet.NemesIIS.Hot.Fix-$v.zip"
           Compress-Archive -Path "$stage/*" -DestinationPath $zip -Force
           $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()

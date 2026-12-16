@@ -16,13 +16,15 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
         private readonly IKbInstalledChecker _kbChecker;
         private readonly IFileTextReader _configFiles;
         private readonly int? _kbTimeoutMs;
+        private readonly string _machineName;
 
         public ScanService(IOsRegistryReader osReader, INetFxRegistryReader netFxReader,
                            IFileInspector files, IIisInspector iis, string windowsDir = null,
                            IRebootSignalReader rebootSignals = null,
                            IKbInstalledChecker kbChecker = null,
                            IFileTextReader configFiles = null,
-                           int? kbCheckTimeoutMs = null)
+                           int? kbCheckTimeoutMs = null,
+                           string machineName = null)
         {
             _osReader = osReader ?? throw new ArgumentNullException("osReader");
             _netFxReader = netFxReader ?? throw new ArgumentNullException("netFxReader");
@@ -33,6 +35,8 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
             _kbChecker = kbChecker;
             _configFiles = configFiles;
             _kbTimeoutMs = kbCheckTimeoutMs;
+            // 演示模式（--demo）可覆盖报告中的主机名；null 时使用真实机器名。
+            _machineName = machineName;
         }
 
         public ScanSnapshot Scan()
@@ -48,7 +52,7 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
             var snapshot = new ScanSnapshot
             {
                 ScannedAtUtc = DateTime.UtcNow,
-                MachineName = Environment.MachineName,
+                MachineName = _machineName ?? Environment.MachineName,
                 Os = os,
                 Iis = iis,
                 Frameworks = frameworks,
@@ -231,9 +235,15 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
             }
             sb.AppendLine();
             sb.AppendLine(L.Get("report.section.conclusion"));
-            sb.AppendLine(snapshot.HasVulnerability
-                ? L.Get("report.vulnerable")
-                : L.Get("report.safe"));
+            // 结论三分支：有 Vulnerable → 受影响；否则存在 Unknown → 无法判定；
+            // 只有全部 Safe/NotInstalled 才允许输出"安全"。
+            // 原实现把"全部无法判定（如文件版本读取失败）"误写成"安全"，误导管理员。
+            if (snapshot.HasVulnerability)
+                sb.AppendLine(L.Get("report.vulnerable"));
+            else if (HasUnknownBranch(snapshot))
+                sb.AppendLine(L.Get("report.unknownBranches"));
+            else
+                sb.AppendLine(L.Get("report.safe"));
             if (snapshot.AwaitingReboot)
                 sb.AppendLine(L.Get("report.conclusion.rebootPending"));
             // 受影响 + KB 已装 + 待重启：明确"已安装未生效"，引导重启复验而非重复安装。
@@ -251,6 +261,17 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
             sb.AppendLine();
             sb.AppendLine(L.Get("report.note"));
             return sb.ToString();
+        }
+
+        /// <summary>是否存在 RiskLevel.Unknown 的分支（判定不可靠时不得输出"安全"结论）。</summary>
+        private static bool HasUnknownBranch(ScanSnapshot snapshot)
+        {
+            if (snapshot == null || snapshot.Frameworks == null) return false;
+            foreach (var f in snapshot.Frameworks)
+            {
+                if (f.Risk == RiskLevel.Unknown) return true;
+            }
+            return false;
         }
 
         public static string RiskText(RiskLevel risk)

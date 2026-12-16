@@ -561,6 +561,32 @@ namespace DotNet.NemesIIS.Hot.Fix.Tests
                 var info = new IisDetector(iis).Detect();
                 Equal(L.Get("iis.detail.none"), info.Detail);
             });
+            Run("B6: applicationHost.config 含 ASP.NET 处理映射→已挂载", () =>
+            {
+                string p = Path.Combine(Path.GetTempPath(), "ahc_aspnet.config");
+                File.WriteAllText(p,
+                    "<configuration><location path=\"Default Web Site\"><system.webServer><handlers>" +
+                    "<add name=\"PageHandlerFactory-Integrated-4.0\" path=\"*.aspx\" verb=\"GET,HEAD,POST\" " +
+                    "type=\"System.Web.UI.PageHandlerFactory\" preCondition=\"integratedMode,runtimeVersionv4.0\" />" +
+                    "</handlers></system.webServer></location></configuration>");
+                True(WindowsIisInspector.IsAspNetMappedInConfigFile(p) == true);
+                File.Delete(p);
+            });
+            Run("B6: 配置无 ASP.NET 映射（仅 StaticFile）→未挂载", () =>
+            {
+                string p = Path.Combine(Path.GetTempPath(), "ahc_nopaspnet.config");
+                File.WriteAllText(p,
+                    "<configuration><system.webServer><handlers>" +
+                    "<add name=\"StaticFile\" path=\"*\" verb=\"GET\" type=\"StaticFileHandler\" />" +
+                    "</handlers></system.webServer></configuration>");
+                True(WindowsIisInspector.IsAspNetMappedInConfigFile(p) == false);
+                File.Delete(p);
+            });
+            Run("B6: 配置文件缺失→null（无法判定，调用方退回注册表口径）", () =>
+            {
+                True(WindowsIisInspector.IsAspNetMappedInConfigFile(
+                    Path.Combine(Path.GetTempPath(), "ahc_missing_not_exist.config")) == null);
+            });
         }
 
         private static void InstallerTests()
@@ -611,6 +637,24 @@ namespace DotNet.NemesIIS.Hot.Fix.Tests
                 string exe = Path.Combine(Path.GetTempPath(), "t.exe"); File.WriteAllText(exe, "x");
                 var r = new Installer(runner).Install(exe, PackageKind.Runtime, true);
                 False(r.Success); Equal(L.Get("install.uacCancel"), r.Message);
+                File.Delete(exe);
+            });
+            Run("退出码1223且进程未启动→仍报用户取消UAC（回归：Started=false 时不得误报启动失败）", () =>
+            {
+                // 真实 UAC 取消场景：Win32Exception 在 Start 阶段抛出，Started=false、ExitCode=1223
+                var runner = new FakeProcessRunner { ExitCodeToReturn = 1223, StartedToReturn = false };
+                string exe = Path.Combine(Path.GetTempPath(), "t.exe"); File.WriteAllText(exe, "x");
+                var r = new Installer(runner).Install(exe, PackageKind.Runtime, true);
+                False(r.Success); Equal(L.Get("install.uacCancel"), r.Message);
+                File.Delete(exe);
+            });
+            Run("退出码2359302→已安装视为成功（回归：离线重复导入不得误报失败）", () =>
+            {
+                var runner = new FakeProcessRunner { ExitCodeToReturn = 2359302 };
+                string exe = Path.Combine(Path.GetTempPath(), "t.exe"); File.WriteAllText(exe, "x");
+                var r = new Installer(runner).Install(exe, PackageKind.Runtime, false);
+                // 合并冲突解决后的统一语义：已安装=成功，但提示重启复验（文件可能待重启换入）。
+                True(r.Success); True(r.RestartRequired); Equal(L.Get("install.alreadyInstalled"), r.Message);
                 File.Delete(exe);
             });
             Run("退出码5→失败", () =>
@@ -719,6 +763,22 @@ namespace DotNet.NemesIIS.Hot.Fix.Tests
                 True(report.Contains("CVE-2026-142748"));
                 True(report.Contains(L.Get("risk.vulnerable")));
                 True(report.Contains("System.Web.dll"));
+            });
+            Run("全 Unknown 快照不得输出安全结论（回归：无法判定 ≠ 安全）", () =>
+            {
+                var unknownSnap = new ScanSnapshot();
+                unknownSnap.Os = new OsInfo();
+                unknownSnap.Iis = new IisInfo();
+                unknownSnap.Frameworks.Add(new FrameworkInfo
+                {
+                    Branch = FrameworkBranch.Net48,
+                    DisplayName = VersionUtil.DisplayName(FrameworkBranch.Net48),
+                    Risk = RiskLevel.Unknown,
+                    RiskReason = L.Get("fw.fileReadFail")
+                });
+                string report2 = ReportGenerator.Generate(unknownSnap);
+                False(report2.Contains(L.Get("report.safe")));
+                True(report2.Contains(L.Get("report.unknownBranches")));
             });
             Run("安全快照不生成方案", () =>
             {
@@ -1171,6 +1231,32 @@ namespace DotNet.NemesIIS.Hot.Fix.Tests
             {
                 foreach (string key in L.AllKeys)
                     False(HasHan(L.Peek(key, AppLanguage.English)));
+            });
+            Run("历史上被误删过的关键键均存在且可解析", () =>
+            {
+                // 中英一致性测试只能覆盖"已定义"的键，防不住"代码在用但表里缺失"的回归
+                // （os.conservative26H2 曾因此漏网，运行时输出 !!key!!）。这里钉住易被
+                // 本地化表编辑波及的关键键，任何缺失/损坏都会以 !! 前缀暴露。
+                string[] criticalKeys =
+                {
+                    "os.conservative26H2", "os.dv24H2", "os.dv23H2", "os.dv26H1", "os.dv26H2",
+                    "os.server.ge26100", "os.server.unknown", "os.modernFallback",
+                    "report.unknownBranches", "report.vulnerable", "report.safe",
+                    "install.already", "install.uacCancel", "install.fail",
+                    "fw.vulnerable", "fw.safe", "fw.fileReadFail",
+                    "progress.wuaSearch", "wua.found", "wua.foundTail"
+                };
+                AppLanguage old = L.Language;
+                foreach (string key in criticalKeys)
+                {
+                    L.Language = AppLanguage.Chinese;
+                    string zh = L.Get(key);
+                    False(zh.StartsWith("!!", StringComparison.Ordinal), key);
+                    L.Language = AppLanguage.English;
+                    string en = L.Get(key);
+                    False(en.StartsWith("!!", StringComparison.Ordinal), key);
+                }
+                L.Language = old;
             });
             Run("英文模式下核心判定输出不含中文", () =>
             {

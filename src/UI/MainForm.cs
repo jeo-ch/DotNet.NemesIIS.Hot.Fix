@@ -47,15 +47,31 @@ namespace DotNet.NemesIIS.Hot.Fix.UI
         private PatchPlan _selectedPlan;
         private readonly List<string> _logLines = new List<string>();
         private bool _rebuilding;
+        private bool _scanning;
+        private readonly bool _demo;
 
         public MainForm()
+            : this(null, null, null, null, null, null, false)
         {
-            _osReader = new WindowsOsRegistryReader();
-            _netFxReader = new WindowsNetFxRegistryReader();
-            _files = new WindowsFileInspector();
-            _iis = new WindowsIisInspector();
-            _runner = new SystemProcessRunner();
-            _downloader = new HttpDownloader();
+        }
+
+        /// <summary>
+        /// 依赖注入构造：--demo 演示模式传入假数据源与机器名覆盖；参数为 null 时使用真实系统读取器。
+        /// 演示模式下修复动作被禁用，扫描结果非本机真实数据（仅供 README 截图/文档演示）。
+        /// </summary>
+        internal MainForm(IOsRegistryReader osReader, INetFxRegistryReader netFxReader, IFileInspector files,
+                          IIisInspector iis, IProcessRunner runner, IDownloader downloader, bool demoMode,
+                          int initialTab = -1, string demoShotPath = null)
+        {
+            _demo = demoMode;
+            _osReader = osReader ?? new WindowsOsRegistryReader();
+            _netFxReader = netFxReader ?? new WindowsNetFxRegistryReader();
+            _files = files ?? new WindowsFileInspector();
+            _iis = iis ?? new WindowsIisInspector();
+            _runner = runner ?? new SystemProcessRunner();
+            _downloader = downloader ?? new HttpDownloader();
+            // 本地加固轮引入的三个只读探针（重启标志 / KB 核对 / 配置姿态）：
+            // 均带超时保护与优雅降级，演示模式下同走真实探针（只读、有界）。
             _rebootSignals = new WindowsRebootSignalReader();
             _kbChecker = new WuaKbInstalledChecker();
             _configFiles = new WindowsFileTextReader();
@@ -63,10 +79,53 @@ namespace DotNet.NemesIIS.Hot.Fix.UI
             InitializeLayout();
             RefreshPrivilegeLabel();
             AppendLog(L.Get("ui.ready.log"), LogLevel.Info);
+            if (_demo) AppendLog(L.Get("ui.demo.log"), LogLevel.Warning);
+
+            // 演示模式（截图/文档用）：加载后自动执行扫描，无需人工点击；
+            // 指定 --shot=路径 时，渲染完成后自绘整窗位图保存为 PNG 并退出
+            // （DrawToBitmap 不依赖屏幕坐标，不受提权/DPI 缩放影响，截图脚本无需 UI 自动化）。
+            if (_demo)
+            {
+                Load += (s, e) => BeginInvoke(new Action(DoScan));
+                if (initialTab >= 0 && initialTab < _tabs.TabCount) _tabs.SelectedIndex = initialTab;
+                if (!string.IsNullOrEmpty(demoShotPath))
+                {
+                    var shotTimer = new System.Windows.Forms.Timer { Interval = 2000 };
+                    shotTimer.Tick += (s, e) =>
+                    {
+                        shotTimer.Stop();
+                        CaptureDemoShot(demoShotPath);
+                    };
+                    shotTimer.Start();
+                }
+            }
 
             // 标题栏/任务栏图标：ApplicationIcon 只设置 exe 文件图标，
             // 窗口 Icon 必须显式设置，否则显示 .NET 默认四色图标。
             SetWindowIcon();
+        }
+
+        /// <summary>演示模式截图：DrawToBitmap 自绘整窗位图后保存并退出。</summary>
+        private void CaptureDemoShot(string path)
+        {
+            try
+            {
+                string dir = System.IO.Path.GetDirectoryName(path);
+                if (!string.IsNullOrEmpty(dir) && !System.IO.Directory.Exists(dir)) System.IO.Directory.CreateDirectory(dir);
+                using (var bmp = new Bitmap(Width, Height))
+                {
+                    DrawToBitmap(bmp, new Rectangle(0, 0, Width, Height));
+                    bmp.Save(path, System.Drawing.Imaging.ImageFormat.Png);
+                }
+            }
+            catch (Exception)
+            {
+                // 截图失败不阻塞演示流程；脚本侧以产物文件是否存在判断成败。
+            }
+            finally
+            {
+                Close();
+            }
         }
 
         /// <summary>从嵌入资源加载 Util 图标作为窗口图标（单文件，无外部依赖）。</summary>
@@ -182,6 +241,7 @@ namespace DotNet.NemesIIS.Hot.Fix.UI
             {
                 Multiline = true, ReadOnly = true, Dock = DockStyle.Fill, BorderStyle = BorderStyle.None,
                 BackColor = Color.White, Font = new Font(L.FontName, 10f),
+                ScrollBars = ScrollBars.Vertical,
                 Text = L.Get("ui.welcome.text")
             };
             var next = new Button { Text = L.Get("ui.button.start"), Dock = DockStyle.Bottom, Height = 40, Font = new Font(L.FontName, 10f, FontStyle.Bold) };
@@ -245,7 +305,8 @@ namespace DotNet.NemesIIS.Hot.Fix.UI
             var page = new TabPage(L.Get("ui.tab.plan"));
             var root = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 4, ColumnCount = 1, Padding = new Padding(12) };
             // 顶部醒目原则框，随后是方案说明、方案列表与操作按钮。
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 82));
+            // 高度需容纳第③条补充的 web.config 说明（中英均可能折行），避免裁切。
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 104));
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
             root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
@@ -283,9 +344,11 @@ namespace DotNet.NemesIIS.Hot.Fix.UI
             root.Controls.Add(_planList, 0, 2);
 
             var bottom = new Panel { Dock = DockStyle.Fill, Height = 48 };
-            _btnOpenPage = new Button { Text = L.Get("ui.button.openPage"), Location = new Point(0, 6), Width = 140, Height = 34, Font = new Font(L.FontName, 9f) };
+            // 英文文案 "Open official download page" 在 9pt 下约 170px，140 宽会触发换行且
+            // 第二行被裁掉，视觉上文字顶部对齐；加宽保证单行 + 显式垂直居中。
+            _btnOpenPage = new Button { Text = L.Get("ui.button.openPage"), Location = new Point(0, 6), Width = 185, Height = 34, Font = new Font(L.FontName, 9f), TextAlign = ContentAlignment.MiddleCenter };
             _btnOpenPage.Click += (s, e) => OpenSelectedPlanPage();
-            var btnNext = new Button { Text = L.Get("ui.button.nextFix"), Location = new Point(150, 6), Width = 170, Height = 34, Font = new Font(L.FontName, 10f, FontStyle.Bold) };
+            var btnNext = new Button { Text = L.Get("ui.button.nextFix"), Location = new Point(195, 6), Width = 170, Height = 34, Font = new Font(L.FontName, 10f, FontStyle.Bold), TextAlign = ContentAlignment.MiddleCenter };
             btnNext.Click += (s, e) => { if (_selectedPlan == null) { MessageBox.Show(L.Get("msg.selectPlan")); return; } _tabs.SelectedTab = _tabFix; };
             bottom.Controls.Add(_btnOpenPage); bottom.Controls.Add(btnNext);
             root.Controls.Add(bottom, 0, 3);
@@ -300,7 +363,9 @@ namespace DotNet.NemesIIS.Hot.Fix.UI
             var root = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 6, ColumnCount = 2, Padding = new Padding(14) };
             root.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 130));
             root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            for (int i = 0; i < 6; i++) root.RowStyles.Add(new RowStyle(SizeType.Absolute, i == 5 ? 100 : i == 0 ? 34 : 40));
+            // 行高：按钮行（第 4 行）固定 48px——按钮高 38 + FlowLayoutPanel 默认上下 Margin 各 3px
+            // = 44px，原 40px 行高不够，按钮底部被进度行裁掉（视觉上像被进度条遮挡）。
+            for (int i = 0; i < 6; i++) root.RowStyles.Add(new RowStyle(SizeType.Absolute, i == 5 ? 100 : i == 0 ? 34 : i == 3 ? 48 : 40));
 
             root.Controls.Add(new Label { Text = L.Get("ui.label.target"), TextAlign = ContentAlignment.MiddleRight, Font = new Font(L.FontName, 9f) }, 0, 0);
             _cmbBranch = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList, Font = new Font(L.FontName, 9f) };
@@ -494,8 +559,16 @@ namespace DotNet.NemesIIS.Hot.Fix.UI
                 int tabIndex = _tabs == null ? 0 : _tabs.SelectedIndex;
                 PatchPlan selected = _selectedPlan;
                 string logs = _logLines.Count == 0 ? string.Empty : string.Join("\r\n", _logLines.ToArray()) + "\r\n";
+                // B9：补丁包路径/URL 也随语言切换保留（旧控件即将被 Dispose，先取文本）。
+                // 下方 BuildPlansUi 恢复选中项时 OnComboPlanChanged 会清空新输入框，所以最后统一回填。
+                string packagePath = _txtPackagePath == null ? string.Empty : _txtPackagePath.Text;
 
+                // 原实现 Controls.Clear() 不 Dispose 旧控件，每次切换语言泄漏整棵控件树
+                // （GDI 句柄 + 事件订阅）直至 GC；先摘下再显式 Dispose（Dispose 会级联子控件）。
+                var oldControls = new List<Control>();
+                foreach (Control c in Controls) oldControls.Add(c);
                 Controls.Clear();
+                foreach (Control c in oldControls) c.Dispose();
                 InitializeLayout();
                 _cmbLanguage.SelectedIndex = L.Language == AppLanguage.English ? 1 : 0;
                 _txtLog.Text = logs;
@@ -532,6 +605,9 @@ namespace DotNet.NemesIIS.Hot.Fix.UI
                 UpdateSourceVisibility();
                 if (_tabs.TabCount > 0 && tabIndex >= 0 && tabIndex < _tabs.TabCount)
                     _tabs.SelectedIndex = tabIndex;
+                // B9：最后回填，避免被 OnComboPlanChanged 的清空逻辑覆盖
+                if (_txtPackagePath != null && packagePath.Length > 0)
+                    _txtPackagePath.Text = packagePath;
             }
             finally
             {
@@ -546,42 +622,62 @@ namespace DotNet.NemesIIS.Hot.Fix.UI
             _lblPrivilege.ForeColor = admin ? Color.FromArgb(16, 124, 16) : Color.FromArgb(190, 120, 0);
         }
 
-        private bool _scanning;
-
         /// <summary>
-        /// 扫描在后台线程执行：扫描链含 WUA/WMI 外部探针，组件损坏的机器上可能长时间无响应，
-        /// 同步跑在 UI 线程会整窗假死（真机教训）。UI 全程保持响应，状态栏显示进度。
+        /// 执行检测。检测全程在后台线程运行（ServiceController/注册表/文件版本查询可能耗时数秒，
+        /// 扫描链还含 WUA/WMI 外部探针——组件损坏的机器上可能长时间无响应，故探针另带 5 秒超时保护），
+        /// 原实现在 UI 线程同步执行导致整个窗体冻结；完成/失败通过 RunWorkerCompleted 回到 UI 线程渲染。
         /// </summary>
         private void DoScan()
         {
             if (_scanning) return;
             _scanning = true;
-            _btnScan.Enabled = false;
+            SetScanButtonsEnabled(false);
             _statusLabel.Text = L.Get("ui.status.scanning");
-            var bw = new BackgroundWorker();
-            bw.DoWork += (s, e) =>
+
+            var worker = new BackgroundWorker();
+            ScanSnapshot snap = null;
+            Exception error = null;
+            worker.DoWork += (s, e) =>
             {
-                var service = new ScanService(_osReader, _netFxReader, _files, _iis, null,
-                    _rebootSignals, _kbChecker, _configFiles);
-                e.Result = service.Scan();
+                try
+                {
+                    // 命名参数接入本地加固轮的三个探针与超时保护；demo 模式覆盖主机名。
+                    snap = new ScanService(_osReader, _netFxReader, _files, _iis,
+                        rebootSignals: _rebootSignals, kbChecker: _kbChecker, configFiles: _configFiles,
+                        machineName: _demo ? DemoData.MachineName : null).Scan();
+                }
+                catch (Exception ex)
+                {
+                    error = ex;
+                }
             };
-            bw.RunWorkerCompleted += (s, e) =>
+            worker.RunWorkerCompleted += (s, e) =>
             {
                 _scanning = false;
-                _btnScan.Enabled = true;
-                if (e.Error != null)
+                SetScanButtonsEnabled(true);
+                if (error != null)
                 {
                     _statusLabel.Text = L.Get("ui.status.failed");
-                    AppendLog(L.Get("msg.scanFailed") + e.Error.Message, LogLevel.Error);
-                    MessageBox.Show(L.Get("msg.scanFailed") + e.Error.Message, L.Get("msg.error"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    AppendLog(L.Get("msg.scanFailed") + error.Message, LogLevel.Error);
+                    MessageBox.Show(L.Get("msg.scanFailed") + error.Message, L.Get("msg.error"), MessageBoxButtons.OK, MessageBoxIcon.Error);
                     return;
                 }
-                _snapshot = e.Result as ScanSnapshot;
+                _snapshot = snap;
                 RenderScan(_snapshot);
+                // 演示模式（--demo 截图/文档用）：扫描完成后同步构建修复方案与目标分支下拉，
+                // 使 3/4/5 页直落时内容完整（正常交互中这些由"下一步"按钮触发）。
+                if (_demo) BuildPlansUi();
                 _statusLabel.Text = L.Get("ui.status.scanned") + DateTime.Now.ToString("HH:mm:ss");
                 AppendLog(L.Get("msg.scanDoneLog") + (_snapshot.HasVulnerability ? L.Get("msg.foundVulnerable") : L.Get("msg.noVulnerable")), _snapshot.HasVulnerability ? LogLevel.Warning : LogLevel.Success);
             };
-            bw.RunWorkerAsync();
+            worker.RunWorkerAsync();
+        }
+
+        private void SetScanButtonsEnabled(bool enabled)
+        {
+            // 语言切换重建控件后按钮是新实例，按当前字段判空取用
+            if (_btnScan != null) _btnScan.Enabled = enabled;
+            if (_btnRescan != null) _btnRescan.Enabled = enabled;
         }
 
         private void RenderScan(ScanSnapshot snap)
@@ -658,7 +754,9 @@ namespace DotNet.NemesIIS.Hot.Fix.UI
 
         private void BuildPlansUi()
         {
-            if (_snapshot == null) DoScan();
+            // DoScan 已改为异步：快照未生成前此方法不会到达（按钮仅在 RenderScan 后启用），
+            // 直接返回避免基于 null 快照静默生成空方案列表。
+            if (_snapshot == null) return;
             _plans = FixPlanBuilder.Build(_snapshot);
             _planList.Items.Clear();
             _cmbBranch.Items.Clear();
@@ -738,6 +836,13 @@ namespace DotNet.NemesIIS.Hot.Fix.UI
 
         private void DoFix()
         {
+            // 演示模式数据非本机真实状态，禁止触发真实下载/安装，防止误操作。
+            if (_demo)
+            {
+                MessageBox.Show(L.Get("msg.demoFixBlocked"), L.Get("msg.demoTitle"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
             PatchPlan p = _cmbBranch.SelectedItem as PatchPlan ?? _selectedPlan;
             if (p == null) { MessageBox.Show(L.Get("msg.selectPlan")); return; }
 
@@ -827,15 +932,11 @@ namespace DotNet.NemesIIS.Hot.Fix.UI
             {
                 if (mode == 0)
                 {
-                    // WUA 一键安装：无需补丁包，由 Windows Update 自动匹配架构与下载
+                    // WUA 一键安装：无需补丁包，由 Windows Update 自动匹配架构与下载。
+                    // 搜索与安装合并为一次调用：Install 内部自带相同 WQL 搜索并汇报命中信息，
+                    // 不再先单独执行 Search（重复全量搜索会把 WUA 路径耗时翻倍）。
                     bw.ReportProgress(10, L.Get("progress.wuaSearch") + plan.KbNumber + " ...");
                     var wua = new WuaInstaller();
-                    var search = wua.Search(plan.KbNumber);
-                    if (!string.IsNullOrEmpty(search.Error))
-                        AppendLog(L.Get("msg.wuaSearchHint") + search.Error, LogLevel.Warning);
-                    AppendLog(L.Get("msg.wuaFound") + search.FoundCount + L.Get("msg.wuaFoundSuffix") +
-                              (search.FirstTitle != null ? "：" + search.FirstTitle : ""), LogLevel.Info);
-                    bw.ReportProgress(40, L.Get("progress.wuaInstall"));
                     var install = wua.Install(plan.KbNumber, new DelegateProgress<string>(msg => AppendLog(msg, LogLevel.Info)));
                     AppendLog(install.Message, install.Success ? LogLevel.Success : LogLevel.Error);
                     if (install.RestartRequired)

@@ -4,7 +4,7 @@ using System.Net;
 
 namespace DotNet.NemesIIS.Hot.Fix.Core
 {
-    /// <summary>基于 WebClient 的真实下载器，支持进度回调与 TLS1.2。</summary>
+    /// <summary>基于 HttpWebRequest 的真实下载器：超时可控、先写 .tmp 再原子替换、支持进度回调与 TLS1.2。</summary>
     public sealed class HttpDownloader : IDownloader
     {
         public HttpDownloader()
@@ -23,23 +23,39 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
             string dir = Path.GetDirectoryName(destinationPath);
             if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
 
-            using (var client = new WebClient())
+            // B13：先下载到 .tmp，成功后原子替换目标文件。
+            // 原实现直接写目标路径，中断会留下损坏的半截包；同时 WebClient 无超时可控。
+            string tmpPath = destinationPath + ".tmp";
+            try
             {
-                client.Headers[HttpRequestHeader.UserAgent] = "DotNet.NemesIIS.Hot.Fix/1.0";
-                if (progress != null)
+                var request = (HttpWebRequest)WebRequest.Create(new Uri(url));
+                request.UserAgent = "DotNet.NemesIIS.Hot.Fix/1.0";
+                request.AllowAutoRedirect = true;
+                request.Timeout = 60000;           // 建立请求/响应超时
+                request.ReadWriteTimeout = 300000; // 流读写超时
+
+                using (var response = request.GetResponse())
+                using (var respStream = response.GetResponseStream())
+                using (var fs = new FileStream(tmpPath, FileMode.Create, FileAccess.Write))
                 {
-                    client.DownloadProgressChanged += (s, e) => progress.Report(e.BytesReceived);
+                    byte[] buffer = new byte[81920];
+                    long received = 0;
+                    int read;
+                    while ((read = respStream.Read(buffer, 0, buffer.Length)) > 0)
+                    {
+                        fs.Write(buffer, 0, read);
+                        received += read;
+                        if (progress != null) progress.Report(received);
+                    }
                 }
-                client.DownloadFile(new Uri(url), destinationPath);
+
+                if (File.Exists(destinationPath)) File.Delete(destinationPath);
+                File.Move(tmpPath, destinationPath);
             }
-            if (progress != null)
+            finally
             {
-                try
-                {
-                    long len = new FileInfo(destinationPath).Length;
-                    progress.Report(len);
-                }
-                catch (Exception) { }
+                // 失败路径清理残留 .tmp；成功路径此时 tmp 已不存在
+                try { if (File.Exists(tmpPath)) File.Delete(tmpPath); } catch (Exception) { }
             }
         }
     }
@@ -74,10 +90,24 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
                     result.Started = true;
                     if (!verbRunAs)
                     {
-                        result.StandardOutput = process.StandardOutput.ReadToEnd();
-                        result.StandardError = process.StandardError.ReadToEnd();
+                        // B8：stdout/stderr 改为异步读取。原实现顺序 ReadToEnd()——stderr 缓冲填满
+                        // 时子进程阻塞在写 stderr、父进程阻塞在等 stdout，形成经典管道死锁。
+                        var stdoutBuf = new System.Text.StringBuilder();
+                        var stderrBuf = new System.Text.StringBuilder();
+                        process.OutputDataReceived += (s, e) => { if (e.Data != null) stdoutBuf.AppendLine(e.Data); };
+                        process.ErrorDataReceived += (s, e) => { if (e.Data != null) stderrBuf.AppendLine(e.Data); };
+                        process.BeginOutputReadLine();
+                        process.BeginErrorReadLine();
+                        process.WaitForExit();
+                        // 第二次 WaitForExit 用于确保异步读取器把缓冲读完（MSDN 推荐模式）
+                        process.WaitForExit();
+                        result.StandardOutput = stdoutBuf.ToString();
+                        result.StandardError = stderrBuf.ToString();
                     }
-                    process.WaitForExit();
+                    else
+                    {
+                        process.WaitForExit();
+                    }
                     result.ExitCode = process.ExitCode;
                 }
                 catch (System.ComponentModel.Win32Exception ex)

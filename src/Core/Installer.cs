@@ -55,13 +55,9 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
             ProcessRunResult run = _runner.Run(fileName, arguments, elevate);
             result.ExitCode = run.ExitCode;
 
-            if (!run.Started)
-            {
-                result.Success = false;
-                result.Message = L.Get("install.startFail") + run.StandardError;
-                return result;
-            }
-
+            // 用户取消 UAC（1223）：必须先于 !run.Started 判断。
+            // 真实场景中 Win32Exception 在 Start 阶段抛出，run.Started 为 false，
+            // 原实现先判 Started 导致该分支不可达，用户永远看到"无法启动安装进程"。
             if (run.ExitCode == 1223)
             {
                 result.Success = false;
@@ -69,7 +65,17 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
                 return result;
             }
 
+            if (!run.Started)
+            {
+                result.Success = false;
+                result.Message = L.Get("install.startFail") + run.StandardError;
+                return result;
+            }
+
             // wusa 的 HRESULT 型退出码按无符号比较（0x8… 开头在 int 里是负数）。
+            // 注：2359302 即 0x240006（"该更新已安装"），统一由下方 u == 0x240006 分支处理：
+            // 按成功处理但提示重启复验——真机案例中该码常伴随"文件待重启换入"，
+            // "无需重启"的旧口径会误导这类机器（合并冲突解决：采用真机验证语义）。
             uint u = unchecked((uint)run.ExitCode);
             if (u == 0x80240017)
             {
