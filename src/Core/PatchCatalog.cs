@@ -124,14 +124,20 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
             plan.Note = string.Empty;
 
             // 已停止支持的 OS：微软 2026-12-08 矩阵不提供对应更新。
-            // 绝不能借用其它 OS 的 KB（会导致 WUA 搜不到、离线包装不上），明确提示升级。
+            // 绝不能借用其它 OS 的 KB（会导致 WUA 搜不到、离线包装不上），明确提示升级，
+            // 并按分支给出临时缓解措施（Issue #1：无补丁 ≠ 无路可走）。
             if (IsOutOfSupport(profile))
             {
                 plan.KbNumber = null;
                 plan.CatalogSearchUrl = null;
                 plan.SuggestedFileName = null;
                 plan.RequiresRestart = false;
-                plan.Note = L.Get("patch.note.unsupported");
+                // 备注结构：升级提示 + 按分支临时缓解（Issue #1：无补丁 ≠ 无路可走）
+                // + 口径差异注释（仅 23H2 / LegacyUnsupported）。
+                plan.Note = L.Get("patch.note.unsupported") + "\r\n" +
+                    (branch == FrameworkBranch.Net35
+                        ? L.Get("patch.note.unsupported35")
+                        : L.Get("patch.note.unsupported4x"));
                 // 口径差异提示（经与微软官方 2026-12-08 更新矩阵核对）：
                 //  - Win11 23H2：第三方分析提及 KB5137286（另有资料映射到 KB5137282），
                 //    但官方矩阵未包含 23H2，且 KB5137286 的支持页并非指向本更新；

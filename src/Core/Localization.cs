@@ -377,6 +377,16 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
             Add("patch.note.26h2", "26H2 上 4.8.1 修复基线为 4.8.10011.0（不同于其它 OS 的 4.8.9366.0）。", "On 26H2 the 4.8.1 fixed baseline is 4.8.10011.0 (other OS versions use 4.8.9366.0).");
             Add("patch.note.unknown", "未识别的操作系统，无法确定 KB。请前往官方发布说明按 OS 手工选择更新。", "Unrecognized OS; KB cannot be determined. Consult the official release notes and select the update manually.");
             Add("patch.note.unsupported", "该 Windows 版本已停止支持，本次官方更新不提供对应补丁，无法自动修复。请升级到受支持的版本（如 Windows 11 24H2/25H2 或 Server 2022/2025）后再运行本工具。\r\n无法立即升级时，官方通告的临时缓解：WAF 拦截异常请求、在网络层收敛 IIS 暴露面、禁用非必要的 ASP.NET 运行时编译（改为预编译部署）。", "This Windows version is out of support; the official update provides no matching package, so automatic repair is unavailable. Upgrade to a supported version (e.g. Windows 11 24H2/25H2 or Server 2022/2025), then run this tool again.\r\nIf you cannot upgrade immediately, the official advisory's temporary mitigations are: WAF blocking of anomalous requests, reducing IIS exposure at the network layer, and disabling unnecessary ASP.NET runtime compilation (precompiled deployment).");
+            Add("patch.note.unsupported4x",
+                "【临时缓解（缓解 ≠ 补丁）】4.x/CLR 4.0 池：在各 ASP.NET 应用 web.config 的 <system.web> 中设置 <httpRuntime targetFramework=\"4.6.2\" />（或更高，不得超过实际安装版本），关闭旧版路径处理以切断公开利用链；改前务必先在测试环境验证。",
+                "[Temporary mitigation (mitigation ≠ patch)] 4.x / CLR 4.0 pools: set <httpRuntime targetFramework=\"4.6.2\" /> (or higher, never above the installed version) in <system.web> of each ASP.NET app's web.config to turn off legacy path handling and break the public exploit chain; validate in staging first.");
+            Add("patch.note.unsupported35",
+                "【临时缓解（缓解 ≠ 补丁）】3.5/CLR 2.0 池对 targetFramework 开关无效：可在各应用 web.config 中设置 <compilation urlLinePragmas=\"false\" /> 切断利用链的 pragma 环节；若 IIS 中的 .NET 3.5 已不再使用，应直接移除以消除攻击面。",
+                "[Temporary mitigation (mitigation ≠ patch)] 3.5 / CLR 2.0 pools cannot use the targetFramework switch: set <compilation urlLinePragmas=\"false\" /> in each app's web.config to break the pragma link of the exploit chain; if .NET 3.5 in IIS is no longer used, remove it to eliminate the attack surface.");
+            Add("msg.mitigationAsk",
+                "官方补丁不存在，但可先采取临时缓解措施降低暴露（缓解 ≠ 补丁，改配置前先在测试环境验证）。\r\n\r\n是否打开完整的缓解指南？",
+                "No official patch exists, but temporary mitigations can reduce exposure (mitigation ≠ patch; validate in staging first).\r\n\r\nOpen the full mitigation guide?");
+            Add("msg.openMitigationLog", "已打开缓解指南: ", "Opened mitigation guide: ");
             Add("patch.val.missingBaseline", "缺失修复基线: OS={0} Branch={1}", "Missing fixed baseline: OS={0} Branch={1}");
             Add("patch.val.malformed", "修复基线格式非法: OS={0} Branch={1} Value={2}", "Malformed fixed baseline: OS={0} Branch={1} Value={2}");
             Add("patch.val.noPlan", "无法生成方案: OS={0} Branch={1}", "Could not build a plan: OS={0} Branch={1}");

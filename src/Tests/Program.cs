@@ -107,13 +107,37 @@ namespace DotNet.NemesIIS.Hot.Fix.Tests
                 True(p.OfficialPageUrl.StartsWith("http"));
                 True(p.CatalogSearchUrl.Contains("KB5137282"));
             });
-            Run("【回归】Win11 22H2 已停服：无KB且有升级提示", () =>
+            Run("【回归】Win11 22H2 已停服：无KB且有升级提示+4.x缓解", () =>
             {
                 True(PatchCatalog.IsOutOfSupport(OsProfile.Win11_22H2));
                 var p = PatchCatalog.BuildPlan(OsProfile.Win11_22H2, FrameworkBranch.Net481, "4.8.9000.0");
                 IsNull(p.KbNumber);
                 IsNull(p.CatalogSearchUrl);
-                Equal(L.Get("patch.note.unsupported"), p.Note);
+                // 升级提示与分支缓解措施都要在（Issue #1）
+                True(p.Note.Contains(L.Get("patch.note.unsupported")));
+                True(p.Note.Contains(L.Get("patch.note.unsupported4x")));
+            });
+            Run("【Issue#1】已停服 3.5 方案带 3.5 专项缓解", () =>
+            {
+                var p = PatchCatalog.BuildPlan(OsProfile.LegacyUnsupported, FrameworkBranch.Net35, "2.0.50727.1");
+                IsNull(p.KbNumber);
+                True(p.Note.Contains(L.Get("patch.note.unsupported")));
+                True(p.Note.Contains(L.Get("patch.note.unsupported35")));
+                True(p.Note.Contains("urlLinePragmas"));
+            });
+            Run("【Issue#1】已停服 4.x 方案带 4.x 专项缓解", () =>
+            {
+                var p = PatchCatalog.BuildPlan(OsProfile.Win11_21H2, FrameworkBranch.Net48, "4.8.0.0");
+                IsNull(p.KbNumber);
+                True(p.Note.Contains(L.Get("patch.note.unsupported4x")));
+                True(p.Note.Contains("targetFramework"));
+            });
+            Run("【Issue#1】缓解指南文案双语齐全", () =>
+            {
+                True(L.Peek("msg.mitigationAsk", AppLanguage.Chinese).Length > 0);
+                True(L.Peek("msg.mitigationAsk", AppLanguage.English).Length > 0);
+                True(L.Peek("msg.openMitigationLog", AppLanguage.Chinese).Length > 0);
+                True(L.Peek("msg.openMitigationLog", AppLanguage.English).Length > 0);
             });
             Run("【回归】Win11 21H2/23H2 均为已停服", () =>
             {
@@ -136,8 +160,11 @@ namespace DotNet.NemesIIS.Hot.Fix.Tests
             });
             Run("【回归】Win11 21H2/22H2 备注不附加 23H2 专属提示", () =>
             {
-                Equal(L.Get("patch.note.unsupported"),
-                    PatchCatalog.BuildPlan(OsProfile.Win11_21H2, FrameworkBranch.Net481, "4.8.9000.0").Note);
+                // 停服方案备注 = 升级提示 + 分支临时缓解（Issue #1）+ 口径注释（仅 23H2/Legacy）。
+                string note = PatchCatalog.BuildPlan(OsProfile.Win11_21H2, FrameworkBranch.Net481, "4.8.9000.0").Note;
+                True(note.Contains(L.Get("patch.note.unsupported")));
+                True(note.Contains(L.Get("patch.note.unsupported4x")));
+                False(note.Contains(L.Get("patch.note.win11_23h2")));
             });
             Run("【回归】官方通告基线对齐：Win11 21H2/22H2/23H2 的 3.5=9192、4.8.1=9366", () =>
             {

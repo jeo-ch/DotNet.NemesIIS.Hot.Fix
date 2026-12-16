@@ -20,7 +20,7 @@ Before applying any fix, follow these three rules in order:
 
 > These three principles are also shown on the tool's **Overview** and **Fix plan** tabs, so they are visible at the point of decision.
 
-**Supplement — web.config temporary mitigation.** When a machine cannot be patched right away, or runs an out-of-support OS, ASP.NET applications in a **CLR 4.0** pool can reduce exposure by setting `<httpRuntime targetFramework="4.6.2" />` (or higher, up to the installed framework) in `web.config`, which turns off legacy path handling. This is a **temporary mitigation, never a patch**, it **does not work for .NET 3.5 / CLR 2.0**, and it must be tested in staging first. Full details: [Temporarily mitigating NemesIIS with Web.Config](docs/web-config-mitigation.md).
+**Supplement — web.config temporary mitigation.** When a machine cannot be patched right away, or runs an out-of-support OS, ASP.NET applications in a **CLR 4.0** pool can reduce exposure by setting `<httpRuntime targetFramework="4.6.2" />` (or higher, up to the installed framework) in `web.config`, which turns off legacy path handling. This is a **temporary mitigation, never a patch**, it **does not work for .NET 3.5 / CLR 2.0**, and it must be tested in staging first. Full details: [Temporarily mitigating NemesIIS with Web.Config](docs/web-config-mitigation.md). When one-click fix is pressed on an out-of-support OS, the tool now **lists the branch-specific temporary mitigations** (3.5: `urlLinePragmas` plus removal guidance; 4.x: the `targetFramework` switch) and offers to open the mitigation guide — no official patch does not mean no way forward (Issue #1).
 
 ## The correct detection criterion (the core of this tool)
 
@@ -199,7 +199,7 @@ Expected: **0 Warning / 0 Error**. Outputs:
 
 ```bash
 cd src/Tests/bin/Release/net462
-DotNet.NemesIIS.Hot.Fix.Tests.exe                   # 151 unit/logic tests
+DotNet.NemesIIS.Hot.Fix.Tests.exe                   # 154 unit/logic tests
 DotNet.NemesIIS.Hot.Fix.Tests.exe --smoke           # read-only real-machine smoke test (Chinese report)
 DotNet.NemesIIS.Hot.Fix.Tests.exe --smoke --lang=en # read-only real-machine smoke test (English report)
 ```

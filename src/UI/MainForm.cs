@@ -846,12 +846,29 @@ namespace DotNet.NemesIIS.Hot.Fix.UI
             PatchPlan p = _cmbBranch.SelectedItem as PatchPlan ?? _selectedPlan;
             if (p == null) { MessageBox.Show(L.Get("msg.selectPlan")); return; }
 
-            // 已停止支持的 OS 无对应官方补丁：不做 WUA 搜索/下载/安装，明确提示升级。
+            // 已停止支持的 OS 无对应官方补丁：不做 WUA 搜索/下载/安装，明确提示升级，
+            // 并给出按分支的临时缓解措施，询问是否打开缓解指南（Issue #1）。
             if (string.IsNullOrEmpty(p.KbNumber))
             {
-                MessageBox.Show(L.Get("msg.noOfficialFix") + "\r\n\r\n" + (p.Note ?? string.Empty),
-                    L.Get("msg.hint"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 AppendLog(L.Get("msg.noOfficialFix") + " " + p.DisplayName, LogLevel.Warning);
+                string text = L.Get("msg.noOfficialFix") + "\r\n\r\n" + (p.Note ?? string.Empty)
+                    + "\r\n\r\n" + L.Get("msg.mitigationAsk");
+                DialogResult openGuide = MessageBox.Show(text, L.Get("msg.hint"),
+                    MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+                if (openGuide == DialogResult.Yes)
+                {
+                    string guideUrl = "https://github.com/cuiwenyuan/DotNet.NemesIIS.Hot.Fix/blob/main/docs/" +
+                        (L.Language == AppLanguage.English ? "web-config-mitigation.md" : "web-config-mitigation.zh-CN.md");
+                    try
+                    {
+                        System.Diagnostics.Process.Start(guideUrl);
+                        AppendLog(L.Get("msg.openMitigationLog") + guideUrl, LogLevel.Info);
+                    }
+                    catch (Exception ex)
+                    {
+                        AppendLog(L.Get("msg.browserFail") + ex.Message, LogLevel.Error);
+                    }
+                }
                 return;
             }
 

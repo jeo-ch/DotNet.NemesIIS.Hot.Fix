@@ -20,7 +20,7 @@
 
 > 这三条原则同样显示在工具的「说明」页和「修复方案」页，确保在决策时一目了然。
 
-**补充：web.config 临时缓解。** 当机器暂时无法打补丁、或运行的是已停止支持的 OS 时，运行在 **CLR 4.0** 应用池中的 ASP.NET 应用可在 `web.config` 中设置 `<httpRuntime targetFramework="4.6.2" />`（或更高，但不超过已装版本）来关闭旧版路径处理，从而降低暴露面。这**只是临时缓解，绝不能替代补丁**；**对 .NET 3.5 / CLR 2.0 完全无效**；且必须先灰度测试。完整步骤见：[用 Web.Config 临时缓解 NemesIIS](docs/web-config-mitigation.zh-CN.md)。
+**补充：web.config 临时缓解。** 当机器暂时无法打补丁、或运行的是已停止支持的 OS 时，运行在 **CLR 4.0** 应用池中的 ASP.NET 应用可在 `web.config` 中设置 `<httpRuntime targetFramework="4.6.2" />`（或更高，但不超过已装版本）来关闭旧版路径处理，从而降低暴露面。这**只是临时缓解，绝不能替代补丁**；**对 .NET 3.5 / CLR 2.0 完全无效**；且必须先灰度测试。完整步骤见：[用 Web.Config 临时缓解 NemesIIS](docs/web-config-mitigation.zh-CN.md)。在已停服 OS 上点击"一键修复"时，工具会**按分支列出对应的临时缓解措施**（3.5 给 `urlLinePragmas` 与移除指引；4.x 给 `targetFramework` 开关），并询问是否打开缓解指南——无官方补丁不等于无路可走（Issue #1）。
 
 ## 正确的检测口径（本工具的核心）
 
@@ -138,7 +138,6 @@
    - ② 在线下载补丁包 → 校验微软签名 → 静默安装（粘贴官方直链）；
    - ③ 离线导入本地包 → 校验签名 → 静默安装（适用于禁网服务器）。
 4. **权限模型**：检测免提权；仅安装时按需 UAC 提权。
-<<<<<<< HEAD
 5. **重启纪律（待重启检测）**：检测 CBS `RebootPending`、WU `RebootRequired`、`PendingFileRenameOperations` 三类规范信号。文件版本达标但存在待重启标志时，结论降级为「待重启生效」而不是「已修复」——w3wp 中已加载的旧运行时不会自己更换，跳过重启等于假修复。
 6. **KB 安装状态交叉核对**：通过 WUA 本机已安装更新查询（`IsInstalled=1`，不联网）核对分支 KB 是否已装（含安装时间）。仅作辅助信号：版本达标但查无 KB → 提示可能已被后续累积更新替代；KB 已装但版本未达标 → 异常告警（装错包/部分安装/被回退）。判定永远以文件版本为准。核对通道按 WUA → WMI QFE → **CBS 组件存储注册表** 三级回退（WUA/WMI 双坏的真机上仍能看见"已登记安装"；CBS 通道保守语义：仅 `CurrentState=0x70`(Installed) 报已装，Superseded/Staged 等状态一律按未安装处理，宁可漏报不误报）。核对在独立后台线程执行并带 **5 秒超时保护**（WUA/WMI 组件无响应时自动降级为"核对失败/超时"，绝不卡死界面），整个扫描同样在后台线程运行。
 7. **ASP.NET 配置姿态（利用前提参考）**：只读检查机器级 web.config 的 `UseLegacyPathHandling` 开关与 cookieless 会话设置；可读取 applicationHost.config 时附带应用池统计（含 No Managed Code 池数）。无权限时优雅降级。仅作 posture 参考，不改变风险判定。
@@ -200,7 +199,7 @@ dotnet build DotNet.NemesIIS.Hot.Fix.sln -c Release
 
 ```bash
 cd src/Tests/bin/Release/net462
-DotNet.NemesIIS.Hot.Fix.Tests.exe                   # 151 项单元/逻辑测试
+DotNet.NemesIIS.Hot.Fix.Tests.exe                   # 154 项单元/逻辑测试
 DotNet.NemesIIS.Hot.Fix.Tests.exe --smoke           # 真机只读冒烟（中文报告）
 DotNet.NemesIIS.Hot.Fix.Tests.exe --smoke --lang=en # 真机只读冒烟（英文报告）
 ```
