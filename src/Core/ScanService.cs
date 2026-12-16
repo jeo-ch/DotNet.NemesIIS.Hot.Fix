@@ -17,6 +17,7 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
         private readonly IFileTextReader _configFiles;
         private readonly int? _kbTimeoutMs;
         private readonly string _machineName;
+        private readonly Func<DateTime?> _bootTimeUtc;
 
         public ScanService(IOsRegistryReader osReader, INetFxRegistryReader netFxReader,
                            IFileInspector files, IIisInspector iis, string windowsDir = null,
@@ -24,7 +25,8 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
                            IKbInstalledChecker kbChecker = null,
                            IFileTextReader configFiles = null,
                            int? kbCheckTimeoutMs = null,
-                           string machineName = null)
+                           string machineName = null,
+                           Func<DateTime?> bootTimeUtcProvider = null)
         {
             _osReader = osReader ?? throw new ArgumentNullException("osReader");
             _netFxReader = netFxReader ?? throw new ArgumentNullException("netFxReader");
@@ -37,6 +39,8 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
             _kbTimeoutMs = kbCheckTimeoutMs;
             // 演示模式（--demo）可覆盖报告中的主机名；null 时使用真实机器名。
             _machineName = machineName;
+            // 开机时间提供者（UI 层注入 BootClock）；null 时 PFR 残留判定退化为保守语义。
+            _bootTimeUtc = bootTimeUtcProvider;
         }
 
         public ScanSnapshot Scan()
@@ -56,7 +60,7 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
                 Os = os,
                 Iis = iis,
                 Frameworks = frameworks,
-                Reboot = _rebootSignals == null ? null : new RebootDetector(_rebootSignals).Detect()
+                Reboot = _rebootSignals == null ? null : new RebootDetector(_rebootSignals, _bootTimeUtc).Detect()
             };
 
             CrossCheckKb(snapshot);
@@ -171,6 +175,13 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
                 else
                 {
                     sb.AppendLine(L.Get("report.reboot.none"));
+                }
+                // PFR 残留说明：值存在但被判为早于本次开机（不计入待重启信号）。
+                if (snapshot.Reboot.PfrStale &&
+                    snapshot.Reboot.PfrKeyLastWriteUtc.HasValue && snapshot.Reboot.BootTimeUtc.HasValue)
+                {
+                    sb.AppendLine(L.Format("report.reboot.pfrStale",
+                        snapshot.Reboot.PfrKeyLastWriteUtc.Value, snapshot.Reboot.BootTimeUtc.Value));
                 }
             }
             sb.AppendLine();

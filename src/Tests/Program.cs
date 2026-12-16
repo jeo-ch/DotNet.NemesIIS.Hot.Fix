@@ -922,6 +922,64 @@ namespace DotNet.NemesIIS.Hot.Fix.Tests
                 True(info.RebootPending);
                 Equal(3, info.Signals.Count);
             });
+            Run("残留判定策略：早于开机-裕量→残留；裕量内/晚于开机→非残留", () =>
+            {
+                DateTime boot = new DateTime(2026, 12, 16, 7, 0, 0, DateTimeKind.Utc);
+                True(RebootPendingPolicy.IsStaleRename(boot.AddDays(-1), boot));
+                // 边界：写入 + 裕量 恰等于开机 → 不判残留（保守）
+                False(RebootPendingPolicy.IsStaleRename(
+                    boot.Subtract(RebootPendingPolicy.StaleMargin), boot));
+                // 开机前 1 分钟写入（裕量 5 分钟内）→ 不判残留
+                False(RebootPendingPolicy.IsStaleRename(boot.AddMinutes(-1), boot));
+                // 本次会话内写入 → 非残留
+                False(RebootPendingPolicy.IsStaleRename(boot.AddHours(1), boot));
+            });
+            Run("【现场】仅 PFR 且键写入早于本次开机→判残留，不降级结论", () =>
+            {
+                var r = new FakeRebootSignalReader();
+                r.KeyValues.Add(SessionManagerKey + "|PendingFileRenameOperations");
+                DateTime boot = new DateTime(2026, 12, 16, 7, 0, 0, DateTimeKind.Utc);
+                r.KeyLastWrites[SessionManagerKey] = boot.AddDays(-1);
+                var info = new RebootDetector(r, () => boot).Detect();
+                False(info.RebootPending);
+                True(info.PfrPresent);
+                True(info.PfrStale);
+                Equal(0, info.Signals.Count);
+            });
+            Run("【现场】仅 PFR 且键写入不早于开机→仍计待重启", () =>
+            {
+                var r = new FakeRebootSignalReader();
+                r.KeyValues.Add(SessionManagerKey + "|PendingFileRenameOperations");
+                DateTime boot = new DateTime(2026, 12, 16, 7, 0, 0, DateTimeKind.Utc);
+                r.KeyLastWrites[SessionManagerKey] = boot.AddHours(1);
+                var info = new RebootDetector(r, () => boot).Detect();
+                True(info.RebootPending);
+                False(info.PfrStale);
+            });
+            Run("【保守】仅 PFR 但时间不可得（探针失败/无开机时间）→仍计待重启", () =>
+            {
+                var r = new FakeRebootSignalReader();
+                r.KeyValues.Add(SessionManagerKey + "|PendingFileRenameOperations");
+                var noBoot = new RebootDetector(r).Detect();
+                True(noBoot.RebootPending);
+                False(noBoot.PfrStale);
+                r.KeyLastWrites[SessionManagerKey] = DateTime.UtcNow.AddDays(-1);
+                var noBootTime = new RebootDetector(r, () => null).Detect();
+                True(noBootTime.RebootPending);
+                False(noBootTime.PfrStale);
+            });
+            Run("【权威优先】CBS 命中 + PFR 残留→仍判待重启", () =>
+            {
+                var r = new FakeRebootSignalReader();
+                r.Keys.Add(CbsRebootKey);
+                r.KeyValues.Add(SessionManagerKey + "|PendingFileRenameOperations");
+                DateTime boot = new DateTime(2026, 12, 16, 7, 0, 0, DateTimeKind.Utc);
+                r.KeyLastWrites[SessionManagerKey] = boot.AddDays(-1);
+                var info = new RebootDetector(r, () => boot).Detect();
+                True(info.RebootPending);
+                True(info.PfrStale);
+                Equal(1, info.Signals.Count); // 仅 CBS；残留 PFR 不列出
+            });
             Run("【回归】版本达标+待重启→AwaitingReboot，报告不宣告已修复", () =>
             {
                 var r = new FakeRebootSignalReader();

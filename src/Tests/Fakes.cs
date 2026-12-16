@@ -148,9 +148,16 @@ namespace DotNet.NemesIIS.Hot.Fix.Tests
         public HashSet<string> Keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         // 元素格式："keyPath|valueName"
         public HashSet<string> KeyValues = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // 键最后写入时间（UTC）；未登记的键返回 null（模拟探针不可得）。
+        public Dictionary<string, DateTime> KeyLastWrites = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
 
         public bool KeyExists(string key) { return Keys.Contains(key); }
         public bool ValueExists(string key, string value) { return KeyValues.Contains(key + "|" + value); }
+        public DateTime? KeyLastWriteTimeUtc(string key)
+        {
+            DateTime v;
+            return KeyLastWrites.TryGetValue(key, out v) ? (DateTime?)v : null;
+        }
     }
 
     // ---- 假 KB 安装状态核对器 ----

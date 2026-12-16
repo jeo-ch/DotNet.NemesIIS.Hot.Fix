@@ -293,6 +293,15 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
         public bool RebootPending { get; set; }
         /// <summary>命中的待重启信号（本地化描述）。</summary>
         public List<string> Signals { get; set; }
+        /// <summary>PendingFileRenameOperations 值是否存在（无论是否被判为残留）。</summary>
+        public bool PfrPresent { get; set; }
+        /// <summary>PFR 值存在，但键最后写入时间早于本次开机（含保守裕量）——
+        /// 判定为与本次开机无关的残留重命名，不计入待重启信号。</summary>
+        public bool PfrStale { get; set; }
+        /// <summary>Session Manager 键最后写入时间（UTC；不可得为 null）。</summary>
+        public DateTime? PfrKeyLastWriteUtc { get; set; }
+        /// <summary>系统本次开机时间（UTC；不可得为 null）。</summary>
+        public DateTime? BootTimeUtc { get; set; }
 
         public RebootInfo()
         {

@@ -25,11 +25,14 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
         private const string PendingFileRenameValue = "PendingFileRenameOperations";
 
         private readonly IRebootSignalReader _reader;
+        /// <summary>系统开机时间提供者（UTC）；null 或抛异常时按时间未知处理（保守）。</summary>
+        private readonly Func<DateTime?> _bootTimeUtc;
 
-        public RebootDetector(IRebootSignalReader reader)
+        public RebootDetector(IRebootSignalReader reader, Func<DateTime?> bootTimeUtcProvider = null)
         {
             if (reader == null) throw new ArgumentNullException("reader");
             _reader = reader;
+            _bootTimeUtc = bootTimeUtcProvider;
         }
 
         public RebootInfo Detect()
@@ -50,7 +53,25 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
             try
             {
                 if (_reader.ValueExists(SessionManagerKey, PendingFileRenameValue))
-                    info.Signals.Add(L.Get("reboot.signal.pfro"));
+                {
+                    info.PfrPresent = true;
+                    // PFR 跨重启残留是已知现象（重命名失败/第三方安装程序遗留）。
+                    // 用"键最后写入时间 vs 本次开机时间"区分残留与本次会话内的
+                    // 新写入：残留不计入待重启信号（报告输出说明）；时间不可得
+                    // 或写入不早于开机 → 保守计入。
+                    DateTime? keyWrite = null;
+                    try { keyWrite = _reader.KeyLastWriteTimeUtc(SessionManagerKey); }
+                    catch (Exception) { }
+                    DateTime? boot = null;
+                    try { if (_bootTimeUtc != null) boot = _bootTimeUtc(); }
+                    catch (Exception) { }
+                    info.PfrKeyLastWriteUtc = keyWrite;
+                    info.BootTimeUtc = boot;
+                    info.PfrStale = keyWrite.HasValue && boot.HasValue &&
+                        RebootPendingPolicy.IsStaleRename(keyWrite.Value, boot.Value);
+                    if (!info.PfrStale)
+                        info.Signals.Add(L.Get("reboot.signal.pfro"));
+                }
             }
             catch (Exception) { }
             info.RebootPending = info.Signals.Count > 0;

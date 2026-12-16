@@ -275,6 +275,69 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
             catch (SecurityException) { return false; }
             catch (UnauthorizedAccessException) { return false; }
         }
+
+        public DateTime? KeyLastWriteTimeUtc(string keyPath)
+        {
+            // .NET 的 RegistryKey 不暴露 LastWriteTime，走 NtQueryKey(KeyBasicInformation)：
+            // KEY_BASIC_INFORMATION 头 8 字节即 LastWriteTime（FILETIME，100ns，1601 起）。
+            // 任何失败（平台不支持/无权限/键不存在）返回 null，调用方走保守路径。
+            IntPtr handle;
+            int rc = RegOpenKeyEx(HKEY_LOCAL_MACHINE, WindowsOsRegistryReader.NormalizePath(keyPath),
+                0, KEY_READ, out handle);
+            if (rc != 0) return null;
+            try
+            {
+                IntPtr buf = System.Runtime.InteropServices.Marshal.AllocHGlobal(64);
+                try
+                {
+                    int returnLength;
+                    rc = NtQueryKey(handle, KEY_BASIC_INFORMATION, buf, 64, out returnLength);
+                    if (rc != 0) return null;
+                    long fileTime = System.Runtime.InteropServices.Marshal.ReadInt64(buf);
+                    if (fileTime == 0) return null;
+                    return DateTime.FromFileTimeUtc(fileTime);
+                }
+                finally
+                {
+                    System.Runtime.InteropServices.Marshal.FreeHGlobal(buf);
+                }
+            }
+            catch (Exception) { return null; }
+            finally
+            {
+                RegCloseKey(handle);
+            }
+        }
+
+        private static readonly IntPtr HKEY_LOCAL_MACHINE = new IntPtr(unchecked((int)0x80000002));
+        private const int KEY_READ = 0x20019;
+        private const int KEY_BASIC_INFORMATION = 0;
+
+        [System.Runtime.InteropServices.DllImport("advapi32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+        private static extern int RegOpenKeyEx(IntPtr hKey, string subKey, int options, int samDesired, out IntPtr phkResult);
+        [System.Runtime.InteropServices.DllImport("advapi32.dll")]
+        private static extern int RegCloseKey(IntPtr hKey);
+        [System.Runtime.InteropServices.DllImport("ntdll.dll")]
+        private static extern int NtQueryKey(IntPtr keyHandle, int keyInformationClass,
+            IntPtr keyInformation, int keyInformationLength, out int returnLength);
+    }
+
+    /// <summary>系统开机时间估计（kernel32 GetTickCount64，Win7+，免提权）。
+    /// 注意：GetTickCount64 不计入睡眠/休眠时长，混合睡眠场景下估计值可能偏晚；
+    /// 消费方必须配合 RebootPendingPolicy.StaleMargin 的保守裕量使用。</summary>
+    public static class BootClock
+    {
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+        private static extern ulong GetTickCount64();
+
+        public static DateTime? EstimateBootTimeUtc()
+        {
+            try
+            {
+                return DateTime.UtcNow - TimeSpan.FromMilliseconds(GetTickCount64());
+            }
+            catch (Exception) { return null; }
+        }
     }
 
     /// <summary>基于真实文件系统的配置文件文本读取器（读取失败/无权限返回 null，调用方优雅降级）。</summary>

@@ -665,7 +665,8 @@ namespace DotNet.NemesIIS.Hot.Fix.UI
                     // 命名参数接入本地加固轮的三个探针与超时保护；demo 模式覆盖主机名。
                     snap = new ScanService(_osReader, _netFxReader, _files, _iis,
                         rebootSignals: _rebootSignals, kbChecker: _kbChecker, configFiles: _configFiles,
-                        machineName: _demo ? DemoData.MachineName : null).Scan();
+                        machineName: _demo ? DemoData.MachineName : null,
+                        bootTimeUtcProvider: BootClock.EstimateBootTimeUtc).Scan();
                 }
                 catch (Exception ex)
                 {

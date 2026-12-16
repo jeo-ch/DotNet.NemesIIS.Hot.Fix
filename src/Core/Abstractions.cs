@@ -53,6 +53,9 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
         bool KeyExists(string keyPath);
         /// <summary>注册表键下的值是否存在。</summary>
         bool ValueExists(string keyPath, string valueName);
+        /// <summary>注册表键的最后写入时间（UTC）。不可得（平台不支持/无权限）时返回 null，
+        /// 调用方必须按保守语义处理（当作时间未知）。</summary>
+        DateTime? KeyLastWriteTimeUtc(string keyPath);
     }
 
     /// <summary>KB 安装状态核对抽象（WUA 本机已安装更新查询；测试可注入假实现）。</summary>
