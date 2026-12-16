@@ -308,6 +308,34 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
         }
     }
 
+    /// <summary>
+    /// CBS 组件存储注册表探针（第三 KB 核对通道）：WUA 与 WMI 双坏的真机上仍能看见
+    /// "已登记安装"。判定逻辑在 CbsKbProbe.Evaluate（保守：仅 CurrentState=0x70 报已装）。
+    /// </summary>
+    internal static class CbsRegistryKbProbe
+    {
+        private const string PackagesKey =
+            @"SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\Packages";
+
+        internal static KbCheckResult Check(string kbNumber)
+        {
+            using (var baseKey = Registry.LocalMachine.OpenSubKey(PackagesKey))
+            {
+                if (baseKey == null) return new KbCheckResult { State = KbInstallState.CheckFailed };
+                return CbsKbProbe.Evaluate(kbNumber,
+                    () => baseKey.GetSubKeyNames(),
+                    name =>
+                    {
+                        using (var pkg = baseKey.OpenSubKey(name))
+                        {
+                            object st = pkg == null ? null : pkg.GetValue("CurrentState");
+                            return st is int ? (int)st : (int?)null;
+                        }
+                    });
+            }
+        }
+    }
+
     /// <summary>Windows Update 服务（wuauserv）状态探针：非 Running 时给出本地化提示后缀。</summary>
     internal static class WuaServiceProbe
     {

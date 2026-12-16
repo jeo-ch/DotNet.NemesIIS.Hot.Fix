@@ -1037,6 +1037,35 @@ namespace DotNet.NemesIIS.Hot.Fix.Tests
                 True(report.Contains("CVE-2026-105519"));
                 True(report.Contains(L.Get("report.related.bothNeeded")));
             });
+            Run("CBS 探针：命中 Installed 态包键→Installed", () =>
+            {
+                var r = CbsKbProbe.Evaluate("5134786",
+                    () => new[] {
+                        "Package_for_KB4049085~31bf3856ad364e35~amd64~~10.0.14393.1",
+                        "Package_for_KB5134786~31bf3856ad364e35~amd64~~10.0.14393.9782" },
+                    n => (int?)0x70);
+                Equal(KbInstallState.Installed, r.State);
+            });
+            Run("CBS 探针：命中但状态非 Installed→保守 NotFound（不误报已装）", () =>
+            {
+                var r = CbsKbProbe.Evaluate("5134786",
+                    () => new[] { "Package_for_KB5134786~31bf3856ad364e35~amd64~~10.0.14393.9782" },
+                    n => (int?)0x80); // Superseded 等其它状态
+                Equal(KbInstallState.NotFound, r.State);
+            });
+            Run("CBS 探针：无匹配包→NotFound；枚举抛异常→CheckFailed", () =>
+            {
+                var r1 = CbsKbProbe.Evaluate("5134786",
+                    () => new[] { "Package_for_KB4049085~31bf3856ad364e35~amd64~~10.0.14393.1" },
+                    n => (int?)0x70);
+                Equal(KbInstallState.NotFound, r1.State);
+                var r2 = CbsKbProbe.Evaluate("5134786",
+                    () => { throw new InvalidOperationException(); },
+                    n => (int?)0x70);
+                Equal(KbInstallState.CheckFailed, r2.State);
+                var r3 = CbsKbProbe.Evaluate("5134786", () => null, n => (int?)0x70);
+                Equal(KbInstallState.CheckFailed, r3.State);
+            });
             Run("KB 核对超时保护：挂死组件降级 CheckFailed 且不拖垮扫描", () =>
             {
                 // 2019 真机教训：WUA/WMI 组件损坏时探针无限期阻塞，曾把同步调用线程卡死。

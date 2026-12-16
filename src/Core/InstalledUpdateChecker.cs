@@ -86,6 +86,12 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
                 catch (Exception) { fallback = null; }
                 if (fallback != null && fallback.State != KbInstallState.CheckFailed)
                     return fallback;
+                // 第三通道：CBS 组件存储注册表（WUA+WMI 双坏的真机仍能看见已登记安装）。
+                KbCheckResult cbs = null;
+                try { cbs = CbsRegistryKbProbe.Check(kbNumber); }
+                catch (Exception) { cbs = null; }
+                if (cbs != null && cbs.State != KbInstallState.CheckFailed)
+                    return cbs;
                 result.State = KbInstallState.CheckFailed;
                 result.InstalledDateUtc = null;
             }
