@@ -28,7 +28,7 @@ namespace DotNet.NemesIIS.Hot.Fix.UI
 
         private ScanSnapshot _snapshot;
         private List<PatchPlan> _plans;
-        private readonly BindingList<LogItem> _logs = new BindingList<LogItem>();
+        private Button _btnCancel;
 
         // 控件
         private TabControl _tabs;
@@ -48,6 +48,8 @@ namespace DotNet.NemesIIS.Hot.Fix.UI
         private readonly List<string> _logLines = new List<string>();
         private bool _rebuilding;
         private bool _scanning;
+        private bool _fixing;
+        private CancellationTokenSource _downloadCts;
         private readonly bool _demo;
 
         public MainForm()
@@ -90,13 +92,16 @@ namespace DotNet.NemesIIS.Hot.Fix.UI
                 if (initialTab >= 0 && initialTab < _tabs.TabCount) _tabs.SelectedIndex = initialTab;
                 if (!string.IsNullOrEmpty(demoShotPath))
                 {
-                    var shotTimer = new System.Windows.Forms.Timer { Interval = 2000 };
-                    shotTimer.Tick += (s, e) =>
-                    {
-                        shotTimer.Stop();
-                        CaptureDemoShot(demoShotPath);
-                    };
-                    shotTimer.Start();
+                var shotTimer = new System.Windows.Forms.Timer { Interval = 2000 };
+                shotTimer.Tick += (s, e) =>
+                {
+                    // N8：定时器触发即自毁，不留未 Dispose 的句柄
+                    var timer = (System.Windows.Forms.Timer)s;
+                    timer.Stop();
+                    timer.Dispose();
+                    CaptureDemoShot(demoShotPath);
+                };
+                shotTimer.Start();
                 }
             }
 
@@ -396,7 +401,17 @@ namespace DotNet.NemesIIS.Hot.Fix.UI
             _btnFix.Click += (s, e) => DoFix();
             var btnOpen2 = new Button { Text = L.Get("ui.button.openPageShort"), Width = 120, Height = 38, Font = new Font(L.FontName, 9f) };
             btnOpen2.Click += (s, e) => OpenSelectedPlanPage();
-            actionPanel.Controls.Add(_btnFix); actionPanel.Controls.Add(btnOpen2);
+            // N5：在线下载期间的取消入口（默认禁用，FixWorker 获取阶段启用）
+            _btnCancel = new Button { Text = L.Get("ui.button.cancel"), Width = 110, Height = 38, Font = new Font(L.FontName, 9f), Enabled = false };
+            _btnCancel.Click += (s, e) =>
+            {
+                if (_downloadCts != null && !_downloadCts.IsCancellationRequested)
+                {
+                    _downloadCts.Cancel();
+                    AppendLog(L.Get("msg.cancelRequested"), LogLevel.Warning);
+                }
+            };
+            actionPanel.Controls.Add(_btnFix); actionPanel.Controls.Add(btnOpen2); actionPanel.Controls.Add(_btnCancel);
             root.Controls.Add(new Label { Text = "", TextAlign = ContentAlignment.MiddleRight }, 0, 3);
             root.Controls.Add(actionPanel, 1, 3);
 
@@ -574,6 +589,12 @@ namespace DotNet.NemesIIS.Hot.Fix.UI
                 _txtLog.Text = logs;
                 RefreshPrivilegeLabel();
 
+                // N3：重建后的按钮是全新实例（默认启用态）。若扫描/修复仍在进行，
+                // 必须按真实状态恢复禁用，避免按钮可点却无效或触发并发动作。
+                SetScanButtonsEnabled(!_scanning);
+                if (_btnFix != null) _btnFix.Enabled = !_fixing;
+                if (_btnCancel != null) _btnCancel.Enabled = _fixing && _downloadCts != null;
+
                 if (_snapshot != null) RenderScan(_snapshot);
                 if (_plans != null && _plans.Count > 0)
                 {
@@ -678,6 +699,16 @@ namespace DotNet.NemesIIS.Hot.Fix.UI
             // 语言切换重建控件后按钮是新实例，按当前字段判空取用
             if (_btnScan != null) _btnScan.Enabled = enabled;
             if (_btnRescan != null) _btnRescan.Enabled = enabled;
+        }
+
+        /// <summary>N5：取消按钮的启停发生在后台线程（FixWorker），统一经 BeginInvoke 回 UI 线程。</summary>
+        private void SafeSetCancelEnabled(bool enabled)
+        {
+            if (_btnCancel == null) return;
+            if (_btnCancel.InvokeRequired)
+                _btnCancel.BeginInvoke(new Action(() => { if (_btnCancel != null) _btnCancel.Enabled = enabled; }));
+            else
+                _btnCancel.Enabled = enabled;
         }
 
         private void RenderScan(ScanSnapshot snap)
@@ -915,6 +946,7 @@ namespace DotNet.NemesIIS.Hot.Fix.UI
             }
 
             _btnFix.Enabled = false;
+            _fixing = true;
             _progress.Value = 0;
             var bw = new BackgroundWorker { WorkerReportsProgress = true };
             bw.DoWork += (s, e) => FixWorker(p, source, mode, bw);
@@ -922,6 +954,7 @@ namespace DotNet.NemesIIS.Hot.Fix.UI
             bw.RunWorkerCompleted += (s, e) =>
             {
                 _btnFix.Enabled = true;
+                _fixing = false;
                 if (e.Error != null)
                 {
                     AppendLog(L.Get("msg.fixException") + e.Error.Message, LogLevel.Error);
@@ -961,10 +994,50 @@ namespace DotNet.NemesIIS.Hot.Fix.UI
                 string ext = source.EndsWith(".msu", StringComparison.OrdinalIgnoreCase) ? ".msu" : ".exe";
                 string dest = Path.Combine(cacheDir, "KB" + (plan.KbNumber ?? "patch") + "_" + plan.Branch + ext);
 
-                var service = new FixService(_downloader, new SystemProcessRunner());
+                // N1：复用注入的 _runner（原实现在此处直接 new，绕过了依赖注入）
+                var service = new FixService(_downloader, _runner);
 
                 bw.ReportProgress(5, L.Get("progress.acquire"));
-                var acquire = service.Acquire(source, dest, null);
+
+                // N5：下载取消令牌 + 取消按钮状态（按钮启停在后台线程，需 BeginInvoke 回 UI 线程）。
+                // 仅在线下载（mode 1）提供取消；离线导入是本地文件复制，瞬间完成无需取消。
+                var cts = new CancellationTokenSource();
+                _downloadCts = cts;
+                if (mode == 1) SafeSetCancelEnabled(true);
+
+                // N2/N7：下载进度接线。HttpDownloader 每 chunk 汇报一次（约 80KB 一片），
+                // 这里节流为每 500ms 或百分比变化时才汇报，避免上千次跨线程调用拖慢 UI。
+                int lastPct = -1;
+                DateTime lastReportUtc = DateTime.MinValue;
+                var dlProgress = new DelegateProgress<DownloadProgressInfo>(p =>
+                {
+                    bool pctChanged = p.Percent.HasValue && p.Percent.Value != lastPct;
+                    DateTime nowUtc = DateTime.UtcNow;
+                    if (!pctChanged && nowUtc - lastReportUtc < TimeSpan.FromMilliseconds(500)) return;
+                    lastReportUtc = nowUtc;
+                    if (p.Percent.HasValue)
+                    {
+                        lastPct = p.Percent.Value;
+                        // 下载阶段映射到进度条 5~29%（30% 起为验签阶段）
+                        int bar = 5 + p.Percent.Value * 25 / 100;
+                        if (bar > 29) bar = 29;
+                        bw.ReportProgress(bar, L.Get("progress.acquire") + " " + p.Percent.Value + "%");
+                    }
+                    AppendLog(string.Format(L.Get("progress.downloadMB"), p.BytesReceived / 1048576.0), LogLevel.Info);
+                });
+
+                PackageAcquireResult acquire;
+                try
+                {
+                    acquire = service.Acquire(source, dest, dlProgress, cts.Token);
+                }
+                finally
+                {
+                    SafeSetCancelEnabled(false);
+                    _downloadCts = null;
+                    cts.Dispose();
+                }
+
                 AppendLog(acquire.Message, acquire.Success ? LogLevel.Info : LogLevel.Error);
                 if (!acquire.Success) return;
 
@@ -1041,12 +1114,17 @@ namespace DotNet.NemesIIS.Hot.Fix.UI
             }
             string prefix = "[" + DateTime.Now.ToString("HH:mm:ss") + "] ";
             string line = prefix + message;
+            // N9：日志上限保护——超过 1000 条时裁掉最早 200 条并重写显示区，
+            // 防止超长会话（反复扫描/修复）下 TextBox 文本与 _logLines 无限增长。
+            if (_logLines.Count >= 1000)
+            {
+                _logLines.RemoveRange(0, 200);
+                _txtLog.Text = string.Join("\r\n", _logLines.ToArray()) + "\r\n";
+            }
             _logLines.Add(line);
             _txtLog.AppendText(line + "\r\n");
             _txtLog.SelectionStart = _txtLog.Text.Length;
             _txtLog.ScrollToCaret();
         }
-
-        internal sealed class LogItem { }
     }
 }

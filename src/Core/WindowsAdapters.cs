@@ -155,8 +155,8 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
                 {
                     // W3SVC 服务存在即视为安装了 IIS（无论是否运行）；
                     // 服务不存在时访问 Status 会抛异常 → 走注册表 InetSrv 兜底判断。
-                    // （原实现把 Status 赋给未使用的局部变量，触发 CS0219 警告。）
-                    sc.Status.ToString();
+                    // （discard 写法仅为触发服务存在性检查，避免 CS0219 未用变量警告。）
+                    _ = sc.Status;
                     return true;
                 }
             }

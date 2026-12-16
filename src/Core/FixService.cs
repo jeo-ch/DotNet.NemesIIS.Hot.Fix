@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Threading;
 
 namespace DotNet.NemesIIS.Hot.Fix.Core
 {
@@ -32,8 +33,10 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
 
         /// <summary>
         /// 获取补丁包：source 可为本地路径（离线导入）或 http(s) URL（在线下载）。
+        /// token 用于取消在线下载（N5）；默认值保证既有三参调用兼容。
         /// </summary>
-        public PackageAcquireResult Acquire(string source, string destinationPath, IProgress<long> progress)
+        public PackageAcquireResult Acquire(string source, string destinationPath, IProgress<DownloadProgressInfo> progress,
+                                            CancellationToken token = default(CancellationToken))
         {
             var result = new PackageAcquireResult();
             try
@@ -60,11 +63,18 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
                     }
                     string dir = Path.GetDirectoryName(destinationPath);
                     if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
-                    _downloader.DownloadFile(source, destinationPath, progress);
+                    _downloader.DownloadFile(source, destinationPath, progress, token);
                     result.Success = true;
                     result.LocalPath = destinationPath;
                     result.Message = L.Get("fix.remote") + source;
                 }
+            }
+            catch (OperationCanceledException)
+            {
+                // N5：用户主动取消下载——与真实获取失败区分开，给出专属提示。
+                result.Success = false;
+                result.Message = L.Get("fix.cancelled");
+                return result;
             }
             catch (Exception ex)
             {

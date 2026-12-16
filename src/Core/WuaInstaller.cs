@@ -49,11 +49,13 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
 
         /// <summary>
         /// 按 KB 编号下载并安装更新。返回安装结果（含是否需要重启）。
+        /// 优先走 BeginInstall/EndInstall 异步路径：安装期间轮询 IInstallationJob.GetProgress
+        /// 汇报百分比；老系统异步调用失败时回退同步 Install()（无进度，结果映射相同）。
         /// </summary>
         public InstallResult Install(string kbNumber, IProgress<string> progress)
         {
             var result = new InstallResult();
-            object session = null, searcher = null, searchResult = null, updates = null, installer = null, job = null;
+            object session = null, searcher = null, searchResult = null, updates = null, installer = null, job = null, installResult = null;
             try
             {
                 if (progress != null) progress.Report(L.Get("wua.connecting") + kbNumber + " ...");
@@ -81,34 +83,36 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
                 }
                 installer = Invoke(updates, "CreateUpdateInstaller");
                 Set(installer, "IsForced", false);
-                // 异步安装以便回调进度；这里用同步等待获取结果，WUA 会在内部处理下载。
-                job = Invoke(installer, "Install");
-                int hresult = Convert.ToInt32(Get(job, "ResultCode"));
-                // 0=成功, 1=成功需重启, 2=失败, 3=中止
-                switch (hresult)
+
+                // N6/B15：原实现直接调同步 Install() 并把返回值当 IInstallationJob 读
+                // ResultCode——实际返回的是 IInstallationResult（同步方法），且原映射
+                // 0/1/2/3 与真实枚举不符（2=成功 4=失败 5=中止，重启与否是独立的
+                // RebootRequired 布尔属性），真机成功会被误报为"失败"。
+                // 现改为：异步 BeginInstall + 轮询进度 + EndInstall 取结果；
+                // 异步调用不可用时回退同步 Install()，两条路径共用同一结果映射。
+                bool asyncOk = false;
+                try
                 {
-                    case 0:
-                        result.Success = true; result.RestartRequired = false;
-                        result.Message = "KB" + kbNumber + L.Get("wua.success");
-                        break;
-                    case 1:
-                        result.Success = true; result.RestartRequired = true;
-                        result.Message = "KB" + kbNumber + L.Get("wua.restart");
-                        break;
-                    case 2:
-                        result.Success = false;
-                        result.Message = "KB" + kbNumber + L.Get("wua.fail");
-                        break;
-                    case 3:
-                        result.Success = false;
-                        result.Message = "KB" + kbNumber + L.Get("wua.abort");
-                        break;
-                    default:
-                        result.Success = false;
-                        result.Message = "KB" + kbNumber + L.Get("wua.unknown") + hresult + L.Get("wua.unknownTail");
-                        break;
+                    job = Invoke(installer, "BeginInstall", new object[] { null, null });
+                    asyncOk = true;
                 }
-                result.ExitCode = hresult;
+                catch (Exception) { /* 老系统/环境不支持异步路径 → 回退同步安装 */ }
+
+                if (asyncOk)
+                {
+                    while (!Convert.ToBoolean(Get(job, "IsCompleted")))
+                    {
+                        ReportInstallProgress(job, progress);
+                        System.Threading.Thread.Sleep(500);
+                    }
+                    installResult = Invoke(installer, "EndInstall", job);
+                }
+                else
+                {
+                    installResult = Invoke(installer, "Install");
+                }
+
+                MapInstallationResult(installResult, kbNumber, result);
             }
             catch (COMException cex)
             {
@@ -123,8 +127,8 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
             }
             finally
             {
-                // job（IInstallationJob）原实现漏释放，COM 引用泄漏
-                ReleaseCom(job); ReleaseCom(installer); ReleaseCom(updates); ReleaseCom(searchResult); ReleaseCom(searcher); ReleaseCom(session);
+                // job（IInstallationJob）与 IInstallationResult 均需释放，COM 引用泄漏
+                ReleaseCom(installResult); ReleaseCom(job); ReleaseCom(installer); ReleaseCom(updates); ReleaseCom(searchResult); ReleaseCom(searcher); ReleaseCom(session);
             }
             return result;
         }
@@ -149,6 +153,65 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
         {
             string svc = WuaServiceProbe.StateSuffix();
             return string.IsNullOrEmpty(svc) ? string.Empty : " " + svc;
+        }
+
+        /// <summary>轮询安装进度：IInstallationProgress 提供整体百分比与当前/总更新数。</summary>
+        private static void ReportInstallProgress(object job, IProgress<string> progress)
+        {
+            if (progress == null) return;
+            try
+            {
+                object p = Invoke(job, "GetProgress");
+                int pct = Convert.ToInt32(Get(p, "PercentComplete"));
+                int idx = Convert.ToInt32(Get(p, "CurrentUpdateIndex"));
+                int total = Convert.ToInt32(Get(p, "TotalUpdates"));
+                ReleaseCom(p);
+                progress.Report(L.Get("wua.progress") + pct + "%" +
+                                (total > 0 ? " (" + idx + "/" + total + ")" : string.Empty));
+            }
+            catch (Exception) { }
+        }
+
+        /// <summary>
+        /// IInstallationResult → InstallResult。
+        /// OperationResultCode：0=NotStarted 1=InProgress 2=Succeeded
+        /// 3=SucceededWithErrors 4=Failed 5=Aborted；重启与否看 RebootRequired 布尔属性。
+        /// </summary>
+        private static void MapInstallationResult(object installResult, string kbNumber, InstallResult result)
+        {
+            int code = Convert.ToInt32(Get(installResult, "ResultCode"));
+            bool rebootRequired;
+            try { rebootRequired = Convert.ToBoolean(Get(installResult, "RebootRequired")); }
+            catch (Exception) { rebootRequired = false; }
+            switch (code)
+            {
+                case 2:
+                    result.Success = true;
+                    result.RestartRequired = rebootRequired;
+                    result.Message = "KB" + kbNumber +
+                        (rebootRequired ? L.Get("wua.restart") : L.Get("wua.success"));
+                    break;
+                case 3:
+                    // 单 KB 安装时该码等价于该更新安装失败
+                    result.Success = false;
+                    result.Message = "KB" + kbNumber + L.Get("wua.partial") + " (HResult " +
+                        Convert.ToString(Get(installResult, "HResult")) + ")";
+                    break;
+                case 4:
+                    result.Success = false;
+                    result.Message = "KB" + kbNumber + L.Get("wua.fail") + " (HResult " +
+                        Convert.ToString(Get(installResult, "HResult")) + ")";
+                    break;
+                case 5:
+                    result.Success = false;
+                    result.Message = "KB" + kbNumber + L.Get("wua.abort");
+                    break;
+                default:
+                    result.Success = false;
+                    result.Message = "KB" + kbNumber + L.Get("wua.unknown") + code + L.Get("wua.unknownTail");
+                    break;
+            }
+            result.ExitCode = code;
         }
 
         // ---- 后期绑定辅助（internal：供 WuaKbInstalledChecker 等复用） ----

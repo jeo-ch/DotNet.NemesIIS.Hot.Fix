@@ -150,6 +150,7 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
             Add("ui.button.fix", "一键修复（安装→复验）", "One-click Fix (Install → Verify)");
             Add("ui.button.rescanReport", "重新检测并生成报告", "Rescan and generate report");
             Add("ui.button.exportReport", "导出报告到文件", "Export report to file");
+            Add("ui.button.cancel", "取消下载", "Cancel download");
 
             // ---------- 欢迎页长文本 ----------
             Add("ui.welcome.text",
@@ -285,8 +286,10 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
             Add("dlg.reverify", "复验", "Verification");
             Add("progress.wuaSearch", "正在通过 Windows Update 搜索 KB", "Searching Windows Update for KB");
             Add("msg.restartNeeded", "注意：需要重启服务器（或至少重启 IIS）后修复才会生效。", "Note: restart the server (or at least IIS) for the fix to take effect.");
+            Add("msg.cancelRequested", "已请求取消下载，正在中止...", "Cancellation requested; aborting the download...");
             Add("progress.done", "完成", "Done");
             Add("progress.acquire", "正在获取补丁包...", "Acquiring the update package...");
+            Add("progress.downloadMB", "已下载 {0:F1} MB", "Downloaded {0:F1} MB");
             Add("progress.verifySig", "正在校验微软数字签名...", "Verifying the Microsoft digital signature...");
             Add("msg.sigPrefix", "签名校验: ", "Signature: ");
             Add("msg.signer", " 签名者=", " Signer=");
@@ -413,6 +416,7 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
             Add("fix.remote", "已下载补丁包: ", "Downloaded package: ");
             Add("fix.unknownSource", "无法识别的来源（既不是本地文件也不是 http(s) 地址）: ", "Unrecognized source (neither a local file nor an http(s) URL): ");
             Add("fix.acquireFail", "获取补丁包失败: ", "Failed to acquire the package: ");
+            Add("fix.cancelled", "下载已取消（补丁包未获取）。", "Download cancelled (package not acquired).");
             Add("sig.notFound", "文件不存在，无法校验签名。", "File does not exist; signature cannot be verified.");
             Add("sig.valid", " Authenticode 签名有效，文件未被篡改。", " Authenticode signature is valid and the file has not been tampered with.");
             Add("sig.invalid", "签名校验失败（WinVerifyTrust 错误码 ", "Signature verification failed (WinVerifyTrust error code ");
@@ -442,8 +446,10 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
             Add("wua.foundTail", " 个匹配更新，正在下载...", " matching updates; downloading...");
             Add("wua.success", " 安装成功，无需重启。", " installed successfully; no restart required.");
             Add("wua.restart", " 安装成功，需要重启。", " installed successfully; a restart is required.");
-            Add("wua.fail", " 安装失败（WUA ResultCode=2）。", " installation failed (WUA ResultCode=2).");
-            Add("wua.abort", " 安装被中止（WUA ResultCode=3）。", " installation was aborted (WUA ResultCode=3).");
+            Add("wua.fail", " 安装失败", " installation failed");
+            Add("wua.partial", " 安装完成但有错误", " completed with errors");
+            Add("wua.abort", " 安装被中止。", " installation was aborted.");
+            Add("wua.progress", "下载/安装进度 ", "Download/install progress ");
             Add("wua.unknown", " 安装返回未知结果码 ", " installation returned an unknown result code ");
             Add("wua.unknownTail", "。", ".");
             Add("wua.comFail", "Windows Update 安装失败: ", "Windows Update installation failed: ");

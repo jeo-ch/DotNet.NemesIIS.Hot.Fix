@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Threading;
 using DotNet.NemesIIS.Hot.Fix.Core;
 using static DotNet.NemesIIS.Hot.Fix.Tests.TestRunner;
 
@@ -587,6 +588,24 @@ namespace DotNet.NemesIIS.Hot.Fix.Tests
                 var iis = new FakeIisInspector { Installed = false, AspNetRegistered = false };
                 var info = new IisDetector(iis).Detect();
                 Equal(L.Get("iis.detail.none"), info.Detail);
+            });
+            Run("N7: DownloadProgressInfo 百分比计算与未知总量", () =>
+            {
+                var p1 = new DownloadProgressInfo { BytesReceived = 50, TotalBytes = 200 };
+                Equal(25, p1.Percent.Value);
+                var p2 = new DownloadProgressInfo { BytesReceived = 250, TotalBytes = 200 };
+                Equal(100, p2.Percent.Value); // 超出钳制到 100
+                var p3 = new DownloadProgressInfo { BytesReceived = 999, TotalBytes = 0 };
+                False(p3.Percent.HasValue);
+            });
+            Run("N5: 已取消的令牌→Acquire 返回专属取消提示", () =>
+            {
+                var cts = new CancellationTokenSource();
+                cts.Cancel();
+                var svc = new FixService(new FakeDownloader { CancelOnDownload = true }, new FakeProcessRunner());
+                var r = svc.Acquire("https://example.com/pkg.msu", Path.Combine(Path.GetTempPath(), "nemes_cancel.msu"), null, cts.Token);
+                False(r.Success);
+                Equal(L.Get("fix.cancelled"), r.Message);
             });
             Run("B6: applicationHost.config 含 ASP.NET 处理映射→已挂载", () =>
             {

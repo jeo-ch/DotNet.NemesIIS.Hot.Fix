@@ -143,7 +143,7 @@
 7. **ASP.NET 配置姿态（利用前提参考）**：只读检查机器级 web.config 的 `UseLegacyPathHandling` 开关与 cookieless 会话设置；可读取 applicationHost.config 时附带应用池统计（含 No Managed Code 池数）。无权限时优雅降级。仅作 posture 参考，不改变风险判定。
 8. **关联风险提示**：检测到 IIS 时提示同月相互独立的漏洞——CVE-2026-105519（IIS 访问限制绕过，2026-12-10 带外更新，**已在野利用**，按 OS 画像给出带外 KB 并核对安装状态）、CVE-2026-145705（IIS2Bleed，随月度更新修复）、CVE-2026-118158（同批 Exchange RCE）。微软官方明确：12-08 的 .NET 更新与 12-10 的 IIS 带外更新**两者都装才算全面防护**。
 9. **复验报告**：一键重新检测并导出文本报告（含重启状态、KB 核对、配置姿态、关联风险各节）。报告结论三分支：有 Vulnerable → 受影响；否则存在 Unknown 分支 → 「无法判定」（全 Unknown 的快照不会输出"安全"）。
-10. **中英双语**：同一个 EXE 内置两套字符串表，界面右下角可随时切换；默认按系统 UI 区域自动选择。也可用命令行强制：`DotNet.NemesIIS.Hot.Fix.exe --lang=en` / `--lang=zh`（大小写不敏感，参数可任意顺序）。切换语言不会丢失日志、扫描结果与当前步骤。`--demo` 参数以内置示例数据启动（模拟主机 WEB-SRV-01 / Windows Server 2022，.NET 4.8 与 3.5 均判定受影响）：加载后自动扫描并禁用全部修复动作，适合截图与文档演示。`--tab=N` 与 `--shot=路径` 为配套演示辅助参数（直落指定页 / 自绘保存整窗位图）。
+10. **中英双语**：同一个 EXE 内置两套字符串表，界面右下角可随时切换；默认按系统 UI 区域自动选择。也可用命令行强制：`DotNet.NemesIIS.Hot.Fix.exe --lang=en` / `--lang=zh`（大小写不敏感，参数可任意顺序）。切换语言不会丢失日志、扫描结果与当前步骤。`--demo` 参数以内置示例数据启动（模拟主机 WEB-SRV-01 / Windows Server 2022，.NET 4.8 与 3.5 均判定受影响）：加载后自动扫描并禁用全部修复动作，适合截图与文档演示。`--tab=N` 与 `--shot=路径` 为配套演示辅助参数（直落指定页 / 自绘保存整窗位图）；两者仅在与 `--demo` 同时使用时生效，单独使用会被静默忽略。
 11. **安装诊断与"已安装"保护**（真机反馈驱动）：wusa/WUA 退出码映射为可操作原因——0x80240017 不适用（架构/分支/OS/已被覆盖）、0x240006 已安装（提示重启复验）、0x800F0823 SSU 过旧（先装 KB5134638 等）；WUA COM 不可用（服务被禁/损坏，表现为"调用的目标发生了异常"）时解包真实 HRESULT 并附 wuauserv 服务状态提示，KB 核对自动回退 WMI `Win32_QuickFixEngineering`（与"卸载或更改程序"列表同源）；核出 KB 已安装但版本未达基线时，修复入口拦截重复安装并引导"重启→复验"（方案页/报告/对话框三处提示）；本地补丁导入直接在原路径验签安装，不再复制进临时目录（规避会话级 TEMP 子目录缺失与大包占满系统盘）。
 12. **关于页**：第 6 个标签页介绍本程序、显示程序集版本，并提供本工具与 Wangcaisoft.DotNet.Util 的 GitHub 仓库、NuGet 包、微软 CVE/公告等可点击链接。窗口图标取自 Wangcaisoft.DotNet.Util 的 NuGet 图标，已嵌入单个 exe。
 
@@ -199,7 +199,7 @@ dotnet build DotNet.NemesIIS.Hot.Fix.sln -c Release
 
 ```bash
 cd src/Tests/bin/Release/net462
-DotNet.NemesIIS.Hot.Fix.Tests.exe                   # 154 项单元/逻辑测试
+DotNet.NemesIIS.Hot.Fix.Tests.exe                   # 156 项单元/逻辑测试
 DotNet.NemesIIS.Hot.Fix.Tests.exe --smoke           # 真机只读冒烟（中文报告）
 DotNet.NemesIIS.Hot.Fix.Tests.exe --smoke --lang=en # 真机只读冒烟（英文报告）
 ```

@@ -1,10 +1,12 @@
 using System;
 using System.IO;
 using System.Net;
+using System.Threading;
 
 namespace DotNet.NemesIIS.Hot.Fix.Core
 {
-    /// <summary>基于 HttpWebRequest 的真实下载器：超时可控、先写 .tmp 再原子替换、支持进度回调与 TLS1.2。</summary>
+    /// <summary>基于 HttpWebRequest 的真实下载器：超时可控、先写 .tmp 再原子替换、
+    /// 汇报含总量的进度、支持通过 CancellationToken 取消（N5）、TLS1.2。</summary>
     public sealed class HttpDownloader : IDownloader
     {
         public HttpDownloader()
@@ -17,9 +19,10 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
             catch (Exception) { }
         }
 
-        public void DownloadFile(string url, string destinationPath, IProgress<long> progress)
+        public void DownloadFile(string url, string destinationPath, IProgress<DownloadProgressInfo> progress, CancellationToken token)
         {
             if (string.IsNullOrEmpty(url)) throw new ArgumentException(L.Get("http.emptyUrl"), "url");
+            token.ThrowIfCancellationRequested();
             string dir = Path.GetDirectoryName(destinationPath);
             if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
 
@@ -34,23 +37,37 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
                 request.Timeout = 60000;           // 建立请求/响应超时
                 request.ReadWriteTimeout = 300000; // 流读写超时
 
+                // N5：取消时中止请求，阻塞中的 Read 立即抛 WebException（下方转译为取消异常）
+                using (token.Register(() => { try { request.Abort(); } catch (Exception) { } }))
                 using (var response = request.GetResponse())
                 using (var respStream = response.GetResponseStream())
                 using (var fs = new FileStream(tmpPath, FileMode.Create, FileAccess.Write))
                 {
+                    // 服务器未返回 Content-Length 时为 -1 → 总量未知，Percent 为 null
+                    long total = response.ContentLength;
+                    long? totalBytes = total > 0 ? total : (long?)null;
                     byte[] buffer = new byte[81920];
                     long received = 0;
                     int read;
                     while ((read = respStream.Read(buffer, 0, buffer.Length)) > 0)
                     {
+                        token.ThrowIfCancellationRequested();
                         fs.Write(buffer, 0, read);
                         received += read;
-                        if (progress != null) progress.Report(received);
+                        if (progress != null)
+                            progress.Report(new DownloadProgressInfo { BytesReceived = received, TotalBytes = totalBytes });
                     }
                 }
 
                 if (File.Exists(destinationPath)) File.Delete(destinationPath);
                 File.Move(tmpPath, destinationPath);
+            }
+            catch (WebException)
+            {
+                // 请求被 Abort 中止时以 WebException 呈现：若由取消引发则转译为取消异常，
+                // 否则原样抛出（由 FixService 统一转"获取失败"）。
+                token.ThrowIfCancellationRequested();
+                throw;
             }
             finally
             {

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using DotNet.NemesIIS.Hot.Fix.Core;
 
 namespace DotNet.NemesIIS.Hot.Fix.Tests
@@ -105,12 +106,16 @@ namespace DotNet.NemesIIS.Hot.Fix.Tests
     public sealed class FakeDownloader : IDownloader
     {
         public bool ThrowOnDownload;
+        public bool CancelOnDownload;
         public string Content = "fakepackage";
-        public void DownloadFile(string url, string destinationPath, IProgress<long> progress)
+        public void DownloadFile(string url, string destinationPath, IProgress<DownloadProgressInfo> progress, CancellationToken token)
         {
+            token.ThrowIfCancellationRequested();
             if (ThrowOnDownload) throw new Exception("模拟下载失败");
+            if (CancelOnDownload) throw new OperationCanceledException(token);
             System.IO.File.WriteAllText(destinationPath, Content);
-            if (progress != null) progress.Report(Content.Length);
+            if (progress != null)
+                progress.Report(new DownloadProgressInfo { BytesReceived = Content.Length, TotalBytes = Content.Length });
         }
     }
 

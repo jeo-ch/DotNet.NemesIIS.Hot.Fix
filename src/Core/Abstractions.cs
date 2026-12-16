@@ -1,4 +1,5 @@
 using System;
+using System.Threading;
 
 namespace DotNet.NemesIIS.Hot.Fix.Core
 {
@@ -67,10 +68,30 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
         string ReadAllText(string path);
     }
 
-    /// <summary>HTTP 下载抽象（测试可注入假实现）。</summary>
+    /// <summary>下载进度信息：已接收字节数与可选的总量（服务器未返回 Content-Length 时为 null）。</summary>
+    public sealed class DownloadProgressInfo
+    {
+        public long BytesReceived { get; set; }
+        public long? TotalBytes { get; set; }
+        /// <summary>百分比（0~100）；总量未知时为 null。调用方（UI）负责节流，避免高频刷新。</summary>
+        public int? Percent
+        {
+            get
+            {
+                if (TotalBytes.HasValue && TotalBytes.Value > 0)
+                {
+                    long pct = BytesReceived * 100 / TotalBytes.Value;
+                    return (int)(pct > 100 ? 100 : pct);
+                }
+                return null;
+            }
+        }
+    }
+
+    /// <summary>HTTP 下载抽象（测试可注入假实现）。token 用于取消下载（N5）。</summary>
     public interface IDownloader
     {
-        void DownloadFile(string url, string destinationPath, IProgress<long> progress);
+        void DownloadFile(string url, string destinationPath, IProgress<DownloadProgressInfo> progress, CancellationToken token);
     }
 
     /// <summary>进程执行抽象（测试可注入假实现）。</summary>
