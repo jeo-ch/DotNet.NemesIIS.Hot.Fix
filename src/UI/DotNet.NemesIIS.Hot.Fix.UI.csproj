@@ -17,6 +17,7 @@
   <ItemGroup>
     <Compile Include="..\Core\*.cs" Link="Core\%(Filename)%(Extension)" />
     <Reference Include="System.ServiceProcess" />
+    <Reference Include="System.Management" />
   </ItemGroup>
   <!-- 同一 ico 既是 exe 文件图标(ApplicationIcon)，也作为资源供 Form.Icon 读取 -->
   <ItemGroup>

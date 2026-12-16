@@ -546,24 +546,42 @@ namespace DotNet.NemesIIS.Hot.Fix.UI
             _lblPrivilege.ForeColor = admin ? Color.FromArgb(16, 124, 16) : Color.FromArgb(190, 120, 0);
         }
 
+        private bool _scanning;
+
+        /// <summary>
+        /// 扫描在后台线程执行：扫描链含 WUA/WMI 外部探针，组件损坏的机器上可能长时间无响应，
+        /// 同步跑在 UI 线程会整窗假死（真机教训）。UI 全程保持响应，状态栏显示进度。
+        /// </summary>
         private void DoScan()
         {
-            try
+            if (_scanning) return;
+            _scanning = true;
+            _btnScan.Enabled = false;
+            _statusLabel.Text = L.Get("ui.status.scanning");
+            var bw = new BackgroundWorker();
+            bw.DoWork += (s, e) =>
             {
-                _statusLabel.Text = L.Get("ui.status.scanning");
                 var service = new ScanService(_osReader, _netFxReader, _files, _iis, null,
                     _rebootSignals, _kbChecker, _configFiles);
-                _snapshot = service.Scan();
+                e.Result = service.Scan();
+            };
+            bw.RunWorkerCompleted += (s, e) =>
+            {
+                _scanning = false;
+                _btnScan.Enabled = true;
+                if (e.Error != null)
+                {
+                    _statusLabel.Text = L.Get("ui.status.failed");
+                    AppendLog(L.Get("msg.scanFailed") + e.Error.Message, LogLevel.Error);
+                    MessageBox.Show(L.Get("msg.scanFailed") + e.Error.Message, L.Get("msg.error"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    return;
+                }
+                _snapshot = e.Result as ScanSnapshot;
                 RenderScan(_snapshot);
                 _statusLabel.Text = L.Get("ui.status.scanned") + DateTime.Now.ToString("HH:mm:ss");
                 AppendLog(L.Get("msg.scanDoneLog") + (_snapshot.HasVulnerability ? L.Get("msg.foundVulnerable") : L.Get("msg.noVulnerable")), _snapshot.HasVulnerability ? LogLevel.Warning : LogLevel.Success);
-            }
-            catch (Exception ex)
-            {
-                _statusLabel.Text = L.Get("ui.status.failed");
-                AppendLog(L.Get("msg.scanFailed") + ex.Message, LogLevel.Error);
-                MessageBox.Show(L.Get("msg.scanFailed") + ex.Message, L.Get("msg.error"), MessageBoxButtons.OK, MessageBoxIcon.Error);
-            }
+            };
+            bw.RunWorkerAsync();
         }
 
         private void RenderScan(ScanSnapshot snap)
@@ -730,6 +748,24 @@ namespace DotNet.NemesIIS.Hot.Fix.UI
                     L.Get("msg.hint"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 AppendLog(L.Get("msg.noOfficialFix") + " " + p.DisplayName, LogLevel.Warning);
                 return;
+            }
+
+            // 已安装短路：KB 已装但版本未达基线 → 多为未重启（文件待重启换入），
+            // 重复安装只会得到 0x240006/不适用；引导重启复验，用户坚持才继续。
+            if (p.KbAlreadyInstalled)
+            {
+                var rAsk = MessageBox.Show(
+                    L.Format("msg.kbInstalledAsk", p.KbNumber ?? "-"),
+                    L.Get("dlg.reverify"), MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+                if (rAsk != DialogResult.Yes)
+                {
+                    AppendLog(L.Get("msg.kbInstalledSkip") + " KB" + p.KbNumber, LogLevel.Warning);
+                    return;
+                }
+            }
+            else if (p.RebootPending)
+            {
+                AppendLog(L.Get("msg.rebootPendingInstallWarn"), LogLevel.Warning);
             }
 
             int mode = CurrentModeIndex();

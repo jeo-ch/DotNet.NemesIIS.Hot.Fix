@@ -190,6 +190,17 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
                 plan.CatalogSearchUrl = CatalogSearchRoot + Uri.EscapeDataString("KB" + kb);
                 plan.SuggestedFileName = "KB" + kb + ".msu";
             }
+            // 官方前置（KB5134786 页 Before you install this update 已核实，两条都必需）：
+            //  ① 已装 2025-07-08 或之后发布的 Windows 更新（如 KB5062560）——Catalog/WSUS 离线安装同样适用，
+            //     OS 基线过旧的机器安装会被判"不适用"；
+            //  ② 最新服务栈更新 SSU（KB5134638，≥10.0.14393.9773）。
+            // 另：KB5137295 的官方前置是"已装 .NET Framework 4.8"——无 4.8 的机器报不适用属正确行为。
+            if (profile == OsProfile.Win10_1607_Server2016 && !string.IsNullOrEmpty(kb))
+            {
+                plan.Note = string.IsNullOrEmpty(plan.Note)
+                    ? L.Get("patch.note.ssuPrereq2016") + " " + L.Get("patch.note.oslcuPrereq2016")
+                    : plan.Note + " " + L.Get("patch.note.ssuPrereq2016") + " " + L.Get("patch.note.oslcuPrereq2016");
+            }
             plan.PackageKind = PackageKind.Ms;
             return plan;
         }

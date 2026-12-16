@@ -8,5 +8,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Reference Include="System.ServiceProcess" />
+    <!-- WMI QFE 探针（Win32_QuickFixEngineering）：WUA COM 不可用时的已装 KB 回退数据源。框架程序集，非第三方包 -->
+    <Reference Include="System.Management" />
   </ItemGroup>
 </Project>

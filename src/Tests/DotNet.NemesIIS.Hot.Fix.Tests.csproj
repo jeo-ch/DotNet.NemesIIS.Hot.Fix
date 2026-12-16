@@ -11,5 +11,6 @@
   <ItemGroup>
     <Compile Include="..\Core\*.cs" Link="Core\%(Filename)%(Extension)" />
     <Reference Include="System.ServiceProcess" />
+    <Reference Include="System.Management" />
   </ItemGroup>
 </Project>

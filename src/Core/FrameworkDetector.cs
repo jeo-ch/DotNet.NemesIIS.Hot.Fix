@@ -69,19 +69,22 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
                     if (!string.IsNullOrEmpty(regVer)) break;
                 }
                 info.RegistryVersion = regVer;
-                // 3.5 的补丁判定看 mscorwks.dll（2.0.50727 管线）文件版本
-                info.FilePath = System.IO.Path.Combine(_windowsDir, "Microsoft.NET", "Framework64", "v2.0.50727", "mscorwks.dll");
-                if (!_files.FileExists(info.FilePath))
-                    info.FilePath = System.IO.Path.Combine(_windowsDir, "Microsoft.NET", "Framework", "v2.0.50727", "mscorwks.dll");
+                // 3.5 主判文件 = System.Web.dll（v2.0.50727）：本 CVE 的攻击面（ASP.NET 运行时
+                // 编译管线 / #ExternalSource 注入）在 System.Web 里；mscorwks.dll 是 CLR2 运行时、
+                // 并非漏洞组件，只作交叉核对警示项。真机案例：KB5134786 装后 System.Web=8990 达基线、
+                // mscorwks=8987 滞后——若按 mscorwks 或两者取低判定会误报"需修复"。
+                // 4.x 不受此影响：两条管线的 System.Web.dll 都是漏洞组件，仍取低者。
+                string sw64 = System.IO.Path.Combine(_windowsDir, "Microsoft.NET", "Framework64", "v2.0.50727", "System.Web.dll");
+                string sw32 = System.IO.Path.Combine(_windowsDir, "Microsoft.NET", "Framework", "v2.0.50727", "System.Web.dll");
+                info.FilePath = _files.FileExists(sw64) ? sw64 : sw32;
+                // 交叉警示项 mscorwks.dll：两个目录里谁存在读谁（与主判文件独立解析，
+                // 主判缺失时也能从存在的一侧拿到保守回退值）。
+                string msc64 = System.IO.Path.Combine(_windowsDir, "Microsoft.NET", "Framework64", "v2.0.50727", "mscorwks.dll");
+                string msc32 = System.IO.Path.Combine(_windowsDir, "Microsoft.NET", "Framework", "v2.0.50727", "mscorwks.dll");
+                info.SecondaryFilePath = _files.FileExists(msc64) ? msc64 : msc32;
                 ReadFileVersion(info);
-                // 3.5 交叉核对：同目录的 System.Web.dll 同为 2.0.50727 管线的判定对象
-                // （现场核查脚本即以它为 3.5 基准文件），两者取低者为准，防止单文件漏报。
-                string net35Dir = System.IO.Path.GetDirectoryName(info.FilePath);
-                if (!string.IsNullOrEmpty(net35Dir))
-                {
-                    info.SecondaryFilePath = System.IO.Path.Combine(net35Dir, "System.Web.dll");
-                    ReadSecondaryFileVersion(info);
-                }
+                ReadSecondaryFileVersion(info);
+                info.SecondaryIsCrossCheckOnly = true;
                 Evaluate(info, profile, uncertainProfile);
                 result.Add(info);
             }
@@ -236,6 +239,18 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
             {
                 info.Risk = RiskLevel.Unknown;
                 info.RiskReason = L.Get("fw.badVersion") + ex.Message;
+            }
+
+            // 3.5 交叉核对警示：System.Web 已达基线但 mscorwks 滞后 → 提示服务状态不一致
+            // （CVE 攻击面在 System.Web，判定不变；mscorwks 滞后建议 restorehealth / 修复功能）。
+            if (info.Risk == RiskLevel.Safe && info.SecondaryIsCrossCheckOnly && info.SecondaryFileReadOk)
+            {
+                try
+                {
+                    if (VersionUtil.IsLowerThan(info.SecondaryFileVersion, required))
+                        info.RiskReason += " " + L.Format("fw.mscorwksLag", info.SecondaryFileVersion, required);
+                }
+                catch (ArgumentException) { }
             }
         }
 

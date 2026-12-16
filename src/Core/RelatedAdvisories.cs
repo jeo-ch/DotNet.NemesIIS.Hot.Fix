@@ -28,7 +28,7 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
         /// Server 2025 → KB5143580；Win11 24H2/25H2 客户端 → KB5143579（官方适用列表已核实，
         /// 且 KB5143579 对 24H2 仅适用企业版/教育版）。
         /// </summary>
-        public static List<RelatedAdvisory> For(OsProfile profile, bool iisInstalled, IKbInstalledChecker kbChecker, bool isServer)
+        public static List<RelatedAdvisory> For(OsProfile profile, bool iisInstalled, IKbInstalledChecker kbChecker, bool isServer, int? timeoutMs = null)
         {
             var list = new List<RelatedAdvisory>();
             if (!iisInstalled) return list;
@@ -71,18 +71,11 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
 
             if (kbChecker != null)
             {
+                int timeout = timeoutMs ?? KbCheckTimeout.DefaultTimeoutMs;
                 foreach (RelatedAdvisory a in list)
                 {
                     if (string.IsNullOrEmpty(a.KbNumber)) continue;
-                    try
-                    {
-                        KbCheckResult r = kbChecker.Check(a.KbNumber);
-                        a.KbState = r == null ? KbInstallState.CheckFailed : r.State;
-                    }
-                    catch (Exception)
-                    {
-                        a.KbState = KbInstallState.CheckFailed;
-                    }
+                    a.KbState = KbCheckTimeout.Check(kbChecker, a.KbNumber, timeout).State;
                 }
             }
             return list;

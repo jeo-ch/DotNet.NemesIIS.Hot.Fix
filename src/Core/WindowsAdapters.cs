@@ -1,6 +1,8 @@
 using System;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
+using System.Management;
 using System.Security;
 using System.ServiceProcess;
 using Microsoft.Win32;
@@ -247,6 +249,80 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
             try
             {
                 return File.Exists(path) ? File.ReadAllText(path) : null;
+            }
+            catch (Exception) { return null; }
+        }
+    }
+
+    /// <summary>
+    /// QFE 回退探针：WUA COM 不可用时（企业服务器禁用/损坏 Windows Update 服务后，
+    /// 后期绑定调用常抛 TargetInvocationException）改用 WMI Win32_QuickFixEngineering
+    /// 读取已装 KB 列表——与现场核查脚本的 V3 同源口径。
+    /// 读不到时返回 CheckFailed，调用方据此降级，绝不把"查不了"当成"未安装"。
+    /// </summary>
+    internal static class QfeKbProbe
+    {
+        internal static KbCheckResult Check(string kbNumber)
+        {
+            var result = new KbCheckResult { State = KbInstallState.CheckFailed };
+            if (string.IsNullOrEmpty(kbNumber)) return result;
+            try
+            {
+                string needle = "KB" + kbNumber;
+                using (var searcher = new ManagementObjectSearcher(
+                    "SELECT HotFixID, InstalledOn FROM Win32_QuickFixEngineering"))
+                using (ManagementObjectCollection set = searcher.Get())
+                {
+                    foreach (ManagementBaseObject o in set)
+                    {
+                        string id = Convert.ToString(o["HotFixID"]);
+                        if (id == null || id.IndexOf(needle, StringComparison.OrdinalIgnoreCase) < 0)
+                            continue;
+                        result.State = KbInstallState.Installed;
+                        object on = o["InstalledOn"];
+                        DateTime dt;
+                        if (on is DateTime && ((DateTime)on).Year > 2000)
+                        {
+                            dt = (DateTime)on;
+                        }
+                        else if (DateTime.TryParse(Convert.ToString(on), CultureInfo.InvariantCulture,
+                                 DateTimeStyles.None, out dt) && dt.Year > 2000)
+                        {
+                            // InstalledOn 个别环境以字符串返回
+                        }
+                        else
+                        {
+                            dt = DateTime.MinValue;
+                        }
+                        if (dt != DateTime.MinValue)
+                            result.InstalledDateUtc = dt.ToUniversalTime();
+                        break;
+                    }
+                }
+            }
+            catch (Exception)
+            {
+                return new KbCheckResult { State = KbInstallState.CheckFailed };
+            }
+            return result;
+        }
+    }
+
+    /// <summary>Windows Update 服务（wuauserv）状态探针：非 Running 时给出本地化提示后缀。</summary>
+    internal static class WuaServiceProbe
+    {
+        internal static string StateSuffix()
+        {
+            try
+            {
+                using (var sc = new ServiceController("wuauserv"))
+                {
+                    ServiceControllerStatus st = sc.Status;
+                    if (st == ServiceControllerStatus.Running) return null;
+                    if (st == ServiceControllerStatus.Stopped || st == ServiceControllerStatus.StartPending)
+                        return L.Get("wua.svc.stopped");
+                    return L.Get("wua.svc.other");
+                }
             }
             catch (Exception) { return null; }
         }

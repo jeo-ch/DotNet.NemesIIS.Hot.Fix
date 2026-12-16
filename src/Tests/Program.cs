@@ -165,6 +165,21 @@ namespace DotNet.NemesIIS.Hot.Fix.Tests
                 False(PatchCatalog.IsOutOfSupport(OsProfile.Server2022));
                 False(PatchCatalog.IsOutOfSupport(OsProfile.Win10_22H2));
             });
+            Run("【回归】2016/1607 方案带 SSU+OS 基线双前置提示（官方 KB5134786 前置条件）", () =>
+            {
+                var p = PatchCatalog.BuildPlan(OsProfile.Win10_1607_Server2016, FrameworkBranch.Net472, "4.7.3062.0");
+                Equal("5134786", p.KbNumber);
+                True(p.Note.Contains(L.Get("patch.note.ssuPrereq2016")), p.Note);
+                True(p.Note.Contains(L.Get("patch.note.oslcuPrereq2016")), p.Note);
+                var p48 = PatchCatalog.BuildPlan(OsProfile.Win10_1607_Server2016, FrameworkBranch.Net48, "4.8.4000.0");
+                Equal("5137295", p48.KbNumber);
+                True(p48.Note.Contains(L.Get("patch.note.ssuPrereq2016")), p48.Note);
+                True(p48.Note.Contains(L.Get("patch.note.oslcuPrereq2016")), p48.Note);
+                // 其它画像不附加 2016 专属前置
+                var p2 = PatchCatalog.BuildPlan(OsProfile.Win10_1809_Server2019, FrameworkBranch.Net472, "4.7.3062.0");
+                False(p2.Note.Contains(L.Get("patch.note.ssuPrereq2016")));
+                False(p2.Note.Contains(L.Get("patch.note.oslcuPrereq2016")));
+            });
             Run("【回归】保守基线4.8.1=10011且为最严格", () =>
             {
                 Equal("4.8.10011.0", PatchCatalog.GetConservativeRequiredVersion(FrameworkBranch.Net481));
@@ -485,8 +500,39 @@ namespace DotNet.NemesIIS.Hot.Fix.Tests
                 True(list[0].SecondaryFileReadOk);
                 Equal("2.0.50727.8990", list[0].VerdictFileVersion);
             });
-            Run("3.5 交叉核对：System.Web.dll 缺失不影响主判定", () =>
+            Run("【回归】3.5 真机案例：System.Web 达基线、mscorwks 滞后→Safe+服务不一致提示", () =>
             {
+                // 2016 真机：KB5134786 装后 System.Web=8990（基线）、mscorwks=8987 滞后。
+                // CVE 攻击面在 System.Web → 判 Safe；mscorwks 滞后只作提示，不得误报需修复。
+                var reg = new FakeNetFxRegistry();
+                reg.Set(Net35, RegistryViewLite.Registry64, "Install", 1);
+                var files = new FakeFileInspector();
+                string dir = Path.Combine(_win, "Microsoft.NET", "Framework64", "v2.0.50727");
+                files.AddFile(Path.Combine(dir, "System.Web.dll"), "2.0.50727.8990");
+                files.AddFile(Path.Combine(dir, "mscorwks.dll"), "2.0.50727.8987");
+                var list = new FrameworkDetector(reg, files, _win).Detect(OsProfile.Win10_1607_Server2016);
+                Equal(RiskLevel.Safe, list[0].Risk);
+                // 提示文本含 {0}/{1} 占位符，须按格式化后的串断言（模板串不会出现在 RiskReason 里）。
+                True(list[0].RiskReason.Contains(
+                        L.Format("fw.mscorwksLag", "2.0.50727.8987", "2.0.50727.8990")),
+                    list[0].RiskReason);
+            });
+            Run("3.5 判定以 System.Web 为准：System.Web 滞后→脆弱（mscorwks 达标不救）", () =>
+            {
+                var reg = new FakeNetFxRegistry();
+                reg.Set(Net35, RegistryViewLite.Registry64, "Install", 1);
+                var files = new FakeFileInspector();
+                string dir = Path.Combine(_win, "Microsoft.NET", "Framework64", "v2.0.50727");
+                files.AddFile(Path.Combine(dir, "System.Web.dll"), "2.0.50727.8987");
+                files.AddFile(Path.Combine(dir, "mscorwks.dll"), "2.0.50727.8990");
+                var list = new FrameworkDetector(reg, files, _win).Detect(OsProfile.Win10_1607_Server2016);
+                Equal(RiskLevel.Vulnerable, list[0].Risk);
+                Equal("2.0.50727.8987", list[0].VerdictFileVersion);
+            });
+            Run("3.5 主判文件缺失：回退交叉路径值保守判定", () =>
+            {
+                // 新口径：主判=System.Web.dll、交叉=mscorwks.dll。主判缺失时回退到
+                // 交叉路径的值（保守），而不是判 Unknown。
                 var reg = new FakeNetFxRegistry();
                 reg.Set(Net35, RegistryViewLite.Registry64, "Install", 1);
                 var files = new FakeFileInspector();
@@ -494,7 +540,8 @@ namespace DotNet.NemesIIS.Hot.Fix.Tests
                 files.AddFile(Path.Combine(dir, "mscorwks.dll"), "2.0.50727.9192");
                 var list = new FrameworkDetector(reg, files, _win).Detect(OsProfile.Win11_24H2_25H2_Server2025);
                 Equal(RiskLevel.Safe, list[0].Risk);
-                False(list[0].SecondaryFileReadOk);
+                True(list[0].SecondaryFileReadOk);
+                Equal("2.0.50727.9192", list[0].VerdictFileVersion);
             });
         }
 
@@ -588,6 +635,56 @@ namespace DotNet.NemesIIS.Hot.Fix.Tests
                 File.Delete(f);
             });
             Run("FixService URL 识别为远程", () => False(FixService.IsLocalFile("https://example.com/a.msu")));
+            Run("FixService 本地导入不复制、目标目录不存在也不报错", () =>
+            {
+                string src = Path.Combine(Path.GetTempPath(), "nemes_local_src.msu");
+                File.WriteAllText(src, "x");
+                string dest = Path.Combine(Path.GetTempPath(), "nemes_no_such_dir_" + Guid.NewGuid().ToString("N"), "KB1_Net35.msu");
+                var r = new FixService(new FakeDownloader(), new FakeProcessRunner()).Acquire(src, dest, null);
+                True(r.Success);
+                Equal(Path.GetFullPath(src), r.LocalPath);
+                False(File.Exists(dest)); // 不再复制进临时目录
+                File.Delete(src);
+            });
+            Run("退出码 0x80240017→不适用并给原因清单", () =>
+            {
+                var runner = new FakeProcessRunner { ExitCodeToReturn = unchecked((int)0x80240017) };
+                string msu = Path.Combine(Path.GetTempPath(), "t_na.msu"); File.WriteAllText(msu, "x");
+                var r = new Installer(runner).Install(msu, PackageKind.Ms, true);
+                False(r.Success);
+                Equal(L.Get("install.notApplicable"), r.Message);
+                File.Delete(msu);
+            });
+            Run("退出码 0x240006（2359302）→已安装并提示重启复验", () =>
+            {
+                var runner = new FakeProcessRunner { ExitCodeToReturn = 2359302 };
+                string msu = Path.Combine(Path.GetTempPath(), "t_ai.msu"); File.WriteAllText(msu, "x");
+                var r = new Installer(runner).Install(msu, PackageKind.Ms, true);
+                True(r.Success);
+                True(r.RestartRequired);
+                Equal(L.Get("install.alreadyInstalled"), r.Message);
+                File.Delete(msu);
+            });
+            Run("退出码 0x800F0823→SSU 过旧提示", () =>
+            {
+                var runner = new FakeProcessRunner { ExitCodeToReturn = unchecked((int)0x800F0823) };
+                string msu = Path.Combine(Path.GetTempPath(), "t_ssu.msu"); File.WriteAllText(msu, "x");
+                var r = new Installer(runner).Install(msu, PackageKind.Ms, true);
+                False(r.Success);
+                Equal(L.Get("install.ssuTooOld"), r.Message);
+                File.Delete(msu);
+            });
+            Run("DescribeFailure 解包 TargetInvocationException 露出真因", () =>
+            {
+                // 后期绑定把 COM 异常包进 TargetInvocationException，外层 Message 无信息量；
+                // 解包后必须露出 InnerException 的真因（COMException 时还会带 HRESULT）。
+                var inner = new InvalidOperationException("real cause");
+                var tie = new System.Reflection.TargetInvocationException(
+                    "The invoked target threw an exception.", inner);
+                string text = WuaInstaller.DescribeFailure(tie);
+                True(text.Contains("real cause"), text);
+                False(text.Contains("invoked target"), text);
+            });
         }
 
         private static void ScanAndReportTests()
@@ -939,6 +1036,52 @@ namespace DotNet.NemesIIS.Hot.Fix.Tests
                 True(report.Contains(L.Get("report.section.related")));
                 True(report.Contains("CVE-2026-105519"));
                 True(report.Contains(L.Get("report.related.bothNeeded")));
+            });
+            Run("KB 核对超时保护：挂死组件降级 CheckFailed 且不拖垮扫描", () =>
+            {
+                // 2019 真机教训：WUA/WMI 组件损坏时探针无限期阻塞，曾把同步调用线程卡死。
+                var snap = new ScanService(Win10_22H2Reg(), NetFx48Reg(), Files48("4.8.4161.0"),
+                    new FakeIisInspector(), _win, null, new BlockingKbChecker(), null, 300).Scan();
+                Equal(KbInstallState.CheckFailed, snap.Frameworks[0].KbState);
+                True(snap.Frameworks[0].KbNote.Contains(L.Get("kb.note.checkTimeout")), snap.Frameworks[0].KbNote);
+                Equal(KbInstallState.CheckFailed, snap.RelatedAdvisories[0].KbState); // 带外 KB 核对同样受保护
+            });
+            Run("方案携带已安装/待重启状态并在备注提示", () =>
+            {
+                var checker = new FakeKbChecker();
+                checker.Installed.Add("5137288");
+                var reboot = new FakeRebootSignalReader();
+                reboot.Keys.Add(CbsRebootKey);
+                var snap = new ScanService(Win10_22H2Reg(), NetFx48Reg(), Files48("4.8.4161.0"),
+                    new FakeIisInspector(), _win, reboot, checker, null).Scan();
+                var plans = FixPlanBuilder.Build(snap);
+                Equal(1, plans.Count);
+                True(plans[0].KbAlreadyInstalled);
+                True(plans[0].RebootPending);
+                True(plans[0].Note.Contains(L.Get("patch.note.kbInstalledPending")), plans[0].Note);
+            });
+            Run("方案备注分流：已装+无待重启→部分更新处置提示", () =>
+            {
+                var checker = new FakeKbChecker();
+                checker.Installed.Add("5137288");
+                var snap = new ScanService(Win10_22H2Reg(), NetFx48Reg(), Files48("4.8.4161.0"),
+                    new FakeIisInspector(), _win, null, checker, null).Scan();
+                var plans = FixPlanBuilder.Build(snap);
+                True(plans[0].KbAlreadyInstalled);
+                False(plans[0].RebootPending);
+                True(plans[0].Note.Contains(L.Get("patch.note.kbInstalledStillLow")), plans[0].Note);
+            });
+            Run("报告结论：受影响+KB已装+待重启→提示重启复验", () =>
+            {
+                var checker = new FakeKbChecker();
+                checker.Installed.Add("5137288");
+                var reboot = new FakeRebootSignalReader();
+                reboot.Keys.Add(CbsRebootKey);
+                var snap = new ScanService(Win10_22H2Reg(), NetFx48Reg(), Files48("4.8.4161.0"),
+                    new FakeIisInspector(), _win, reboot, checker, null).Scan();
+                True(snap.HasVulnerability);
+                string report = ReportGenerator.Generate(snap);
+                True(report.Contains(L.Get("report.conclusion.installedPendingReboot")));
             });
             Run("ScanService 客户端画像：Win11 24H2 客户端用 KB5143579 而非 Server 包", () =>
             {

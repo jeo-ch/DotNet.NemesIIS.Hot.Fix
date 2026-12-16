@@ -15,12 +15,14 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
         private readonly IRebootSignalReader _rebootSignals;
         private readonly IKbInstalledChecker _kbChecker;
         private readonly IFileTextReader _configFiles;
+        private readonly int? _kbTimeoutMs;
 
         public ScanService(IOsRegistryReader osReader, INetFxRegistryReader netFxReader,
                            IFileInspector files, IIisInspector iis, string windowsDir = null,
                            IRebootSignalReader rebootSignals = null,
                            IKbInstalledChecker kbChecker = null,
-                           IFileTextReader configFiles = null)
+                           IFileTextReader configFiles = null,
+                           int? kbCheckTimeoutMs = null)
         {
             _osReader = osReader ?? throw new ArgumentNullException("osReader");
             _netFxReader = netFxReader ?? throw new ArgumentNullException("netFxReader");
@@ -30,6 +32,7 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
             _rebootSignals = rebootSignals;
             _kbChecker = kbChecker;
             _configFiles = configFiles;
+            _kbTimeoutMs = kbCheckTimeoutMs;
         }
 
         public ScanSnapshot Scan()
@@ -58,7 +61,7 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
             bool isServer = os.ProductName != null &&
                 os.ProductName.IndexOf("server", StringComparison.OrdinalIgnoreCase) >= 0;
             snapshot.RelatedAdvisories = RelatedAdvisories.For(
-                os.Profile, iis != null && iis.IisInstalled, _kbChecker, isServer);
+                os.Profile, iis != null && iis.IisInstalled, _kbChecker, isServer, _kbTimeoutMs);
             return snapshot;
         }
 
@@ -71,43 +74,30 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
         /// </summary>
         private void CrossCheckKb(ScanSnapshot snapshot)
         {
+            int timeout = _kbTimeoutMs.HasValue ? _kbTimeoutMs.Value : KbCheckTimeout.DefaultTimeoutMs;
             foreach (var f in snapshot.Frameworks)
             {
                 f.KbState = KbInstallState.NotChecked;
                 var plan = PatchCatalog.BuildPlan(snapshot.Os.Profile, f.Branch, f.FileVersion);
                 f.KbNumber = plan == null ? null : plan.KbNumber;
                 if (_kbChecker == null || string.IsNullOrEmpty(f.KbNumber)) continue;
-                KbCheckResult result;
-                try
-                {
-                    result = _kbChecker.Check(f.KbNumber);
-                }
-                catch (Exception)
-                {
-                    result = null;
-                }
-                if (result == null)
-                {
-                    f.KbState = KbInstallState.CheckFailed;
-                }
-                else
-                {
-                    f.KbState = result.State;
-                    f.KbInstalledDateUtc = result.InstalledDateUtc;
-                }
-                f.KbNote = KbNoteFor(f);
+                // 带超时保护：WUA/WMI 组件损坏的机器上探针可能无限期阻塞（真机卡死教训）。
+                KbCheckResult result = KbCheckTimeout.Check(_kbChecker, f.KbNumber, timeout);
+                f.KbState = result.State;
+                f.KbInstalledDateUtc = result.InstalledDateUtc;
+                f.KbNote = KbNoteFor(f, result.TimedOut);
             }
         }
 
         /// <summary>KB 核对与文件版本判定不一致时的提示（一致时返回 null）。</summary>
-        private static string KbNoteFor(FrameworkInfo f)
+        private static string KbNoteFor(FrameworkInfo f, bool timedOut)
         {
             if (f.KbState == KbInstallState.Installed && f.Risk == RiskLevel.Vulnerable)
                 return L.Get("kb.note.installedButVulnerable");
             if (f.KbState == KbInstallState.NotFound && f.Risk == RiskLevel.Safe)
                 return L.Get("kb.note.safeButNotFound");
             if (f.KbState == KbInstallState.CheckFailed)
-                return L.Get("kb.note.checkFailed");
+                return timedOut ? L.Get("kb.note.checkTimeout") : L.Get("kb.note.checkFailed");
             return null;
         }
     }
@@ -123,7 +113,24 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
             {
                 if (f.Risk != RiskLevel.Vulnerable) continue;
                 var plan = PatchCatalog.BuildPlan(snapshot.Os.Profile, f.Branch, f.FileVersion);
-                if (plan != null) plans.Add(plan);
+                if (plan == null) continue;
+                // 把扫描期的 KB 核对/重启状态带进方案：修复入口据此区分
+                // "真需要安装" 与 "已安装待重启换入"（后者重复安装只会得到 0x240006/不适用）。
+                plan.KbAlreadyInstalled = f.KbState == KbInstallState.Installed;
+                plan.RebootPending = snapshot.Reboot != null && snapshot.Reboot.RebootPending;
+                if (plan.KbAlreadyInstalled)
+                {
+                    // 方案页直接可见状态，避免用户对着已装的 KB 重复走安装流程：
+                    //  - 待重启：文件待重启换入，重启复验即可；
+                    //  - 已重启仍低：部分更新/文件未换入，走卸载重装或修复功能的处置路径。
+                    string noteKey = plan.RebootPending
+                        ? "patch.note.kbInstalledPending"
+                        : "patch.note.kbInstalledStillLow";
+                    plan.Note = string.IsNullOrEmpty(plan.Note)
+                        ? L.Get(noteKey)
+                        : plan.Note + " " + L.Get(noteKey);
+                }
+                plans.Add(plan);
             }
             return plans;
         }
@@ -229,6 +236,18 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
                 : L.Get("report.safe"));
             if (snapshot.AwaitingReboot)
                 sb.AppendLine(L.Get("report.conclusion.rebootPending"));
+            // 受影响 + KB 已装 + 待重启：明确"已安装未生效"，引导重启复验而非重复安装。
+            if (snapshot.Reboot != null && snapshot.Reboot.RebootPending)
+            {
+                foreach (var f in snapshot.Frameworks)
+                {
+                    if (f.Risk == RiskLevel.Vulnerable && f.KbState == KbInstallState.Installed)
+                    {
+                        sb.AppendLine(L.Get("report.conclusion.installedPendingReboot"));
+                        break;
+                    }
+                }
+            }
             sb.AppendLine();
             sb.AppendLine(L.Get("report.note"));
             return sb.ToString();

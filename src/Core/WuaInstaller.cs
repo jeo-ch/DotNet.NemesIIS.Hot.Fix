@@ -36,7 +36,8 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
             }
             catch (Exception ex)
             {
-                result.Error = ex.Message;
+                // 解包 TargetInvocationException 并附服务状态提示，避免只报"调用的目标发生了异常"。
+                result.Error = DescribeFailure(ex) + ServiceHintSuffix();
             }
             return result;
         }
@@ -101,18 +102,40 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
             {
                 result.Success = false;
                 result.ExitCode = cex.ErrorCode;
-                result.Message = L.Get("wua.comFail") + cex.Message;
+                result.Message = L.Get("wua.comFail") + DescribeFailure(cex) + ServiceHintSuffix();
             }
             catch (Exception ex)
             {
                 result.Success = false;
-                result.Message = L.Get("wua.exception") + ex.Message;
+                result.Message = L.Get("wua.exception") + DescribeFailure(ex) + ServiceHintSuffix();
             }
             finally
             {
                 ReleaseCom(installer); ReleaseCom(updates); ReleaseCom(searchResult); ReleaseCom(searcher); ReleaseCom(session);
             }
             return result;
+        }
+
+        /// <summary>
+        /// 解包反射/COM 异常链并格式化：后期绑定会把 COM 异常包进 TargetInvocationException，
+        /// 其外层 Message 只有"调用的目标发生了异常"，真因（含 HRESULT）在 InnerException 里。
+        /// </summary>
+        internal static string DescribeFailure(Exception ex)
+        {
+            while (ex is TargetInvocationException && ex.InnerException != null)
+                ex = ex.InnerException;
+            if (ex == null) return string.Empty;
+            COMException cex = ex as COMException;
+            if (cex != null)
+                return string.Format("0x{0:X8} {1}", unchecked((uint)cex.ErrorCode), cex.Message);
+            return ex.Message;
+        }
+
+        /// <summary>wuauserv 服务非运行时的本地化提示后缀（运行中/不可探测时为空）。</summary>
+        private static string ServiceHintSuffix()
+        {
+            string svc = WuaServiceProbe.StateSuffix();
+            return string.IsNullOrEmpty(svc) ? string.Empty : " " + svc;
         }
 
         // ---- 后期绑定辅助（internal：供 WuaKbInstalledChecker 等复用） ----

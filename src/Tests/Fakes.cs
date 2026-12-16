@@ -168,6 +168,18 @@ namespace DotNet.NemesIIS.Hot.Fix.Tests
         }
     }
 
+    // ---- 假 KB 核对器：模拟组件挂死（WUA COM/WMI 无响应） ----
+    public sealed class BlockingKbChecker : IKbInstalledChecker
+    {
+        public KbCheckResult Check(string kbNumber)
+        {
+            // 永不置位：验证扫描侧的超时保护能放弃挂死探针并降级。
+            System.Threading.ManualResetEventSlim gate = new System.Threading.ManualResetEventSlim(false);
+            gate.Wait();
+            return new KbCheckResult { State = KbInstallState.Installed };
+        }
+    }
+
     // ---- 假配置文件文本读取器 ----
     public sealed class FakeFileTextReader : IFileTextReader
     {

@@ -115,8 +115,10 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
 
         public override string ToString()
         {
-            return string.Format("{0} ({1}) build {2}.{3} [{4}]",
-                DisplayName, DisplayVersion, CurrentBuild, Ubr, Profile);
+            // 体系结构随 OS 行展示：选 x64/x86/arm64 补丁包时不再靠猜。
+            return string.Format("{0} ({1}) build {2}.{3} [{4}] {5}",
+                DisplayName, DisplayVersion, CurrentBuild, Ubr, Profile,
+                Is64Bit ? "x64" : "x86");
         }
     }
 
@@ -146,6 +148,11 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
         public string SecondaryFilePath { get; set; }
         public string SecondaryFileVersion { get; set; }
         public bool SecondaryFileReadOk { get; set; }
+        /// <summary>
+        /// true = 交叉路径仅作警示项不参与判定（3.5：主判 System.Web.dll，mscorwks 滞后只提示服务状态不一致）；
+        /// false = 交叉路径参与取低判定（4.x：两条管线的 System.Web.dll 都是漏洞组件）。
+        /// </summary>
+        public bool SecondaryIsCrossCheckOnly { get; set; }
 
         /// <summary>该分支对应的微软 KB（补丁矩阵给出；已停服 OS 为 null）。</summary>
         public string KbNumber { get; set; }
@@ -167,6 +174,7 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
             get
             {
                 if (!FileVersionReadOk) return SecondaryFileReadOk ? SecondaryFileVersion : null;
+                if (SecondaryIsCrossCheckOnly) return FileVersion;
                 if (!SecondaryFileReadOk) return FileVersion;
                 try
                 {
@@ -257,6 +265,8 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
         public KbInstallState State { get; set; }
         /// <summary>安装时间（UTC，能取到时提供；WUA 查询失败或未安装时为 null）。</summary>
         public DateTime? InstalledDateUtc { get; set; }
+        /// <summary> true 表示核对超时（组件无响应被放弃），用于区分普通核对失败。</summary>
+        public bool TimedOut { get; set; }
     }
 
     /// <summary>同月相关 IIS/ASP.NET 漏洞提示（本工具主体修复之外的关联风险）。</summary>
@@ -365,6 +375,13 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
         public bool RequiresRestart { get; set; }
         /// <summary>补充提示（如 26H2 特殊阈值、3.5 完整产品更新等）。</summary>
         public string Note { get; set; }
+        /// <summary>
+        /// 扫描时已核出该 KB 安装（WUA/QFE）。为真且分支仍判"受影响"时，
+        /// 最常见原因是安装后未重启（更新文件待重启换入）——修复入口应提示重启复验而非重复安装。
+        /// </summary>
+        public bool KbAlreadyInstalled { get; set; }
+        /// <summary>扫描时存在待重启标志（安装更多更新可能返回 0x80070652，建议先重启）。</summary>
+        public bool RebootPending { get; set; }
 
         /// <summary>下拉框中显示的可读文本：分支 + KB + 修复基线。</summary>
         public override string ToString()

@@ -40,10 +40,12 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
             {
                 if (IsLocalFile(source))
                 {
-                    if (!string.Equals(Path.GetFullPath(source), Path.GetFullPath(destinationPath), StringComparison.OrdinalIgnoreCase))
-                        File.Copy(source, destinationPath, true);
+                    // 本地导入：直接在原路径验签与安装，不复制进临时目录。
+                    // 原因有二：① 复制目标子目录可能不存在（服务器 TEMP 常为
+                    // Temp\2 这类会话级路径），File.Copy 会抛 DirectoryNotFoundException；
+                    // ② 大包（如 KB5134786 x64 约 1.65GB）复制一份会白白占用系统盘临时区。
                     result.Success = true;
-                    result.LocalPath = destinationPath;
+                    result.LocalPath = Path.GetFullPath(source);
                     result.Message = L.Get("fix.local") + source;
                 }
                 else

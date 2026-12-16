@@ -69,6 +69,31 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
                 return result;
             }
 
+            // wusa 的 HRESULT 型退出码按无符号比较（0x8… 开头在 int 里是负数）。
+            uint u = unchecked((uint)run.ExitCode);
+            if (u == 0x80240017)
+            {
+                // WU_E_NOT_APPLICABLE：更新不适用于此系统（架构/分支/OS 不匹配或已被覆盖）。
+                result.Success = false;
+                result.Message = L.Get("install.notApplicable");
+                return result;
+            }
+            if (u == 0x240006)
+            {
+                // 该更新已安装（现场实测码 2359302）。文件版本仍低通常因未重启换入。
+                result.Success = true;
+                result.RestartRequired = true;
+                result.Message = L.Get("install.alreadyInstalled");
+                return result;
+            }
+            if (u == 0x800F0823)
+            {
+                // CBS_E_NEW_SERVICING_STACK_REQUIRED：服务栈（SSU）过旧，先装 SSU 再装本包。
+                result.Success = false;
+                result.Message = L.Get("install.ssuTooOld");
+                return result;
+            }
+
             if (run.ExitCode == 0 || run.ExitCode == 3010 || run.ExitCode == 1641)
             {
                 result.Success = true;
@@ -80,7 +105,7 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
             else
             {
                 result.Success = false;
-                result.Message = L.Format("install.fail", run.ExitCode, run.StandardError);
+                result.Message = L.Format("install.fail", run.ExitCode, u, run.StandardError);
             }
             return result;
         }
