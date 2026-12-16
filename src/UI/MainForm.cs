@@ -857,17 +857,11 @@ namespace DotNet.NemesIIS.Hot.Fix.UI
                     MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
                 if (openGuide == DialogResult.Yes)
                 {
-                    string guideUrl = "https://github.com/cuiwenyuan/DotNet.NemesIIS.Hot.Fix/blob/main/docs/" +
-                        (L.Language == AppLanguage.English ? "web-config-mitigation.md" : "web-config-mitigation.zh-CN.md");
-                    try
-                    {
-                        System.Diagnostics.Process.Start(guideUrl);
-                        AppendLog(L.Get("msg.openMitigationLog") + guideUrl, LogLevel.Info);
-                    }
-                    catch (Exception ex)
-                    {
-                        AppendLog(L.Get("msg.browserFail") + ex.Message, LogLevel.Error);
-                    }
+                    // 指南随 exe 内嵌（无网络机器打不开 GitHub 链接），
+                    // 应用内只读查看器直接展示；在线版在查看器内降级为可选链接。
+                    AppendLog(L.Get("msg.openMitigationLog") + L.Get("guide.title"), LogLevel.Info);
+                    using (var guide = new MitigationGuideForm())
+                        guide.ShowDialog(this);
                 }
                 return;
             }

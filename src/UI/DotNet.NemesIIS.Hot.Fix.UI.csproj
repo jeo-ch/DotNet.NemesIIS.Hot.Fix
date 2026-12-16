@@ -19,8 +19,12 @@
     <Reference Include="System.ServiceProcess" />
     <Reference Include="System.Management" />
   </ItemGroup>
-  <!-- 同一 ico 既是 exe 文件图标(ApplicationIcon)，也作为资源供 Form.Icon 读取 -->
+  <!-- 同一 ico 既是 exe 文件图标(ApplicationIcon)，也作为资源供 Form.Icon 读取；
+       缓解指南双语 Markdown 内嵌为资源：无网络机器上 GitHub 链接打不开，
+       应用内只读查看器（MitigationGuideForm）直接消费内嵌文本，单 exe 交付不变。 -->
   <ItemGroup>
     <EmbeddedResource Include="AppIcon.ico" LogicalName="DotNet.NemesIIS.Hot.Fix.UI.AppIcon.ico" />
+    <EmbeddedResource Include="..\..\docs\web-config-mitigation.zh-CN.md" LogicalName="DotNet.NemesIIS.Hot.Fix.UI.MitigationGuide.zh-CN.md" />
+    <EmbeddedResource Include="..\..\docs\web-config-mitigation.md" LogicalName="DotNet.NemesIIS.Hot.Fix.UI.MitigationGuide.en.md" />
   </ItemGroup>
 </Project>

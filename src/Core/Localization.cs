@@ -387,6 +387,10 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
                 "官方补丁不存在，但可先采取临时缓解措施降低暴露（缓解 ≠ 补丁，改配置前先在测试环境验证）。\r\n\r\n是否打开完整的缓解指南？",
                 "No official patch exists, but temporary mitigations can reduce exposure (mitigation ≠ patch; validate in staging first).\r\n\r\nOpen the full mitigation guide?");
             Add("msg.openMitigationLog", "已打开缓解指南: ", "Opened mitigation guide: ");
+            Add("guide.title", "缓解指南（临时降低 CVE-2026-142748 暴露，缓解 ≠ 补丁）", "Mitigation Guide (temporarily reduces CVE-2026-142748 exposure; mitigation is NOT a patch)");
+            Add("guide.openOnline", "打开在线版（需要网络）", "Open online version (requires network)");
+            Add("guide.close", "关闭", "Close");
+            Add("guide.missing", "未能读取内嵌的缓解指南文本。离线机器请直接参考仓库 docs/web-config-mitigation.zh-CN.md 的副本。", "Failed to load the embedded mitigation guide text. Offline machines: refer to a copy of docs/web-config-mitigation.md from the source repository.");
             Add("patch.val.missingBaseline", "缺失修复基线: OS={0} Branch={1}", "Missing fixed baseline: OS={0} Branch={1}");
             Add("patch.val.malformed", "修复基线格式非法: OS={0} Branch={1} Value={2}", "Malformed fixed baseline: OS={0} Branch={1} Value={2}");
             Add("patch.val.noPlan", "无法生成方案: OS={0} Branch={1}", "Could not build a plan: OS={0} Branch={1}");
