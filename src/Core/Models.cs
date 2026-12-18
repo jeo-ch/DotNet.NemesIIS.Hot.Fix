@@ -296,6 +296,8 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
         public KbInstallState KbState { get; set; }
         /// <summary>本地化备注。</summary>
         public string Note { get; set; }
+        /// <summary>安装诊断行（当前仅 105519 带外补丁："不适用"分诊清单；可为 null）。</summary>
+        public List<string> DiagnosisLines { get; set; }
     }
 
     /// <summary>待重启标志检测结果。补丁安装后若存在待重启标志，

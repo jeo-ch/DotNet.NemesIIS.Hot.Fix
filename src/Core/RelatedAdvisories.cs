@@ -99,7 +99,58 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
                     a.KbState = KbCheckTimeout.Check(kbChecker, a.KbNumber, timeout).State;
                 }
             }
+
+            // 105519 带外补丁安装诊断：现场反馈"安装提示不适用"的分诊清单
+            // （已装/已被覆盖/确需安装时的前置条件排查），挂在第一条提示上。
+            if (list.Count > 0)
+                list[0].DiagnosisLines = BuildOobDiagnosis(
+                    list[0].KbNumber, list[0].KbState, profile, isServer, osBuild, osUbr);
             return list;
+        }
+
+        /// <summary>
+        /// CVE-2026-105519 带外 LCU 的安装诊断（"不适用"分诊）。
+        /// 已装 → 重复安装口径；build 已达修复基线 → 已被后续累积覆盖；
+        /// build 低于基线 → 确需安装，给出前置条件排查清单（语言/SSU/dism 定位）。
+        /// 纯函数，无 KB 或画像未知时返回空表。
+        /// </summary>
+        public static List<string> BuildOobDiagnosis(string kbNumber, KbInstallState kbState,
+            OsProfile profile, bool isServer, int osBuild, int osUbr)
+        {
+            var lines = new List<string>();
+            if (string.IsNullOrEmpty(kbNumber)) return lines;
+            if (kbState == KbInstallState.Installed)
+            {
+                lines.Add(L.Format("adv.oob.diagInstalled", kbNumber));
+                return lines;
+            }
+            string baseline = IisOobBaseline(profile, isServer, osBuild);
+            bool? meets = CompareBaseline(baseline, osBuild, osUbr);
+            if (meets == true)
+            {
+                lines.Add(L.Format("adv.oob.diagCovered", osBuild, osUbr, kbNumber, baseline));
+                return lines;
+            }
+            if (meets == false)
+            {
+                lines.Add(L.Format("adv.oob.diagNeeded", osBuild, osUbr, kbNumber, baseline));
+                lines.Add(L.Get("adv.oob.diagLanguage"));
+                lines.Add(L.Get("adv.oob.diagSsu"));
+                lines.Add(L.Get("adv.oob.diagDism"));
+            }
+            return lines;
+        }
+
+        /// <summary>基线比较核心（纯函数）：null=无法判定，true=已达，false=低于。</summary>
+        private static bool? CompareBaseline(string baseline, int osBuild, int osUbr)
+        {
+            if (baseline == null || osBuild <= 0) return null;
+            string[] b = baseline.Split('.');
+            int baseBuild = int.Parse(b[0]);
+            int baseUbr = b.Length > 1 ? int.Parse(b[1]) : 0;
+            if (osBuild > baseBuild) return true;
+            if (osBuild < baseBuild) return false;
+            return osUbr >= baseUbr;
         }
 
         /// <summary>
@@ -177,13 +228,53 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
                 }
             }
             if (osBuild <= 0) return Iis2BleedStatus.Unknown;
-            // 基线为两段式 "{OS Build}.{UBR}"（如 17763.9623 = build 17763、UBR 9623）。
-            string[] b = baseline.Split('.');
-            int baseBuild = int.Parse(b[0]);
-            int baseUbr = b.Length > 1 ? int.Parse(b[1]) : 0;
-            if (osBuild > baseBuild) return Iis2BleedStatus.Covered;
-            if (osBuild < baseBuild) return Iis2BleedStatus.BelowBaseline;
-            return osUbr >= baseUbr ? Iis2BleedStatus.Covered : Iis2BleedStatus.BelowBaseline;
+            bool? meets = CompareBaseline(baseline, osBuild, osUbr);
+            if (meets == null) return Iis2BleedStatus.Unknown;
+            return meets == true ? Iis2BleedStatus.Covered : Iis2BleedStatus.BelowBaseline;
+        }
+
+        /// <summary>CVE-2026-105519 带外 LCU 的本机覆盖状态。</summary>
+        public enum OobBaselineStatus
+        {
+            /// <summary>无公开带外包（停服/未知画像）或 build 缺失——不下结论。</summary>
+            Unknown,
+            /// <summary>受影响且本机 build 低于修复基线（确需安装）。</summary>
+            BelowBaseline,
+            /// <summary>本机 build 已达修复基线（后续累积已含修复）。</summary>
+            Covered
+        }
+
+        /// <summary>
+        /// CVE-2026-105519 带外 LCU 的修复基线（微软客户指南 2026-12-10 的"修复后版本"下限，
+        /// 已对照两篇独立公开分析核实）。Win11 24H2/25H2 共用画像按 build 前缀拆分
+        /// （26100=24H2，26200=25H2）。返回 null = 无公开带外包（停服/未知画像）。
+        /// </summary>
+        private static string IisOobBaseline(OsProfile profile, bool isServer, int osBuild)
+        {
+            switch (profile)
+            {
+                case OsProfile.Win10_1607_Server2016: return "14393.9784";
+                case OsProfile.Win10_1809_Server2019: return "17763.9625";
+                case OsProfile.Win10_21H2: return "19044.7943";
+                case OsProfile.Win10_22H2: return "19045.7943";
+                case OsProfile.Server2022: return "20348.6019";
+                case OsProfile.Win11_24H2_25H2_Server2025:
+                    if (isServer) return "26100.34034";
+                    return osBuild >= 26200 ? "26200.10251" : "26100.10251";
+                case OsProfile.Win11_26H1: return "28000.3782";
+                case OsProfile.Win11_26H2: return "26300.10251";
+                default: return null; // 停服/未知画像：无公开带外包
+            }
+        }
+
+        /// <summary>带外补丁的基线判定（纯函数）。</summary>
+        public static OobBaselineStatus EvaluateOobBaseline(OsProfile profile, bool isServer, int osBuild, int osUbr)
+        {
+            string baseline = IisOobBaseline(profile, isServer, osBuild);
+            if (baseline == null) return OobBaselineStatus.Unknown;
+            bool? meets = CompareBaseline(baseline, osBuild, osUbr);
+            if (meets == null) return OobBaselineStatus.Unknown;
+            return meets == true ? OobBaselineStatus.Covered : OobBaselineStatus.BelowBaseline;
         }
     }
 }

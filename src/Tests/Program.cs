@@ -1268,6 +1268,49 @@ namespace DotNet.NemesIIS.Hot.Fix.Tests
                 var legacy = RelatedAdvisories.For(OsProfile.Win10_1809_Server2019, true, null, true);
                 Equal(L.Get("adv.145705.note"), legacy[1].Note);
             });
+            Run("【105519 基线】带外 LCU 修复基线判定矩阵", () =>
+            {
+                // 现场真实案例：2016 build 14393.9782 < 基线 14393.9784（差 2 个 UBR，确需装）
+                Equal(RelatedAdvisories.OobBaselineStatus.BelowBaseline,
+                    RelatedAdvisories.EvaluateOobBaseline(OsProfile.Win10_1607_Server2016, true, 14393, 9782));
+                Equal(RelatedAdvisories.OobBaselineStatus.Covered,
+                    RelatedAdvisories.EvaluateOobBaseline(OsProfile.Win10_1607_Server2016, true, 14393, 9784));
+                Equal(RelatedAdvisories.OobBaselineStatus.BelowBaseline,
+                    RelatedAdvisories.EvaluateOobBaseline(OsProfile.Win10_1809_Server2019, true, 17763, 7314));
+                Equal(RelatedAdvisories.OobBaselineStatus.Covered,
+                    RelatedAdvisories.EvaluateOobBaseline(OsProfile.Win10_1809_Server2019, true, 17763, 9625));
+                Equal(RelatedAdvisories.OobBaselineStatus.Covered,
+                    RelatedAdvisories.EvaluateOobBaseline(OsProfile.Win11_24H2_25H2_Server2025, true, 26100, 34034));
+                Equal(RelatedAdvisories.OobBaselineStatus.Covered,
+                    RelatedAdvisories.EvaluateOobBaseline(OsProfile.Win11_24H2_25H2_Server2025, false, 26200, 10251));
+                Equal(RelatedAdvisories.OobBaselineStatus.Unknown,
+                    RelatedAdvisories.EvaluateOobBaseline(OsProfile.Win11_23H2, false, 22631, 4000));
+            });
+            Run("【105519 分诊】已装/已覆盖/确需安装三分支的诊断行", () =>
+            {
+                // 已装 → 重复安装口径
+                var checker = new FakeKbChecker();
+                checker.Installed.Add("5143581");
+                var inst = RelatedAdvisories.For(OsProfile.Win10_1607_Server2016, true, checker, true,
+                    null, 14393, 9782);
+                Equal(1, inst[0].DiagnosisLines.Count);
+                True(inst[0].DiagnosisLines[0].Contains(L.Format("adv.oob.diagInstalled", "5143581")));
+                // 低于基线 → 需装 + 3 条前置排查（共 4 行）
+                var below = RelatedAdvisories.For(OsProfile.Win10_1607_Server2016, true, null, true,
+                    null, 14393, 9782);
+                Equal(4, below[0].DiagnosisLines.Count);
+                True(below[0].DiagnosisLines[0].Contains(L.Format("adv.oob.diagNeeded", 14393, 9782, "5143581", "14393.9784")));
+                True(below[0].DiagnosisLines[1].Contains("dism /online /get-intl"));
+                True(below[0].DiagnosisLines[2].Contains("KB5134638"));
+                // 已达基线 → 已被覆盖口径
+                var cov = RelatedAdvisories.For(OsProfile.Win10_1607_Server2016, true, null, true,
+                    null, 14393, 9800);
+                Equal(1, cov[0].DiagnosisLines.Count);
+                True(cov[0].DiagnosisLines[0].Contains(L.Format("adv.oob.diagCovered", 14393, 9800, "5143581", "14393.9784")));
+                // 停服画像（无带外包）→ 无诊断行
+                var eol = RelatedAdvisories.For(OsProfile.Win11_23H2, true, null, false);
+                Equal(0, eol[0].DiagnosisLines.Count);
+            });
             Run("停服画像：无带外 KB 且备注含升级提示", () =>
             {
                 var list = RelatedAdvisories.For(OsProfile.Win11_23H2, true, null, false);

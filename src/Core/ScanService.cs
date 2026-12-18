@@ -252,6 +252,9 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
                         sb.AppendLine("      " + L.Get("report.kbCheck2") + L.Get("kb.state.notChecked") + "  (KB" + a.KbNumber + ")");
                     if (!string.IsNullOrEmpty(a.Note))
                         sb.AppendLine("      " + a.Note);
+                    if (a.DiagnosisLines != null)
+                        foreach (string d in a.DiagnosisLines)
+                            sb.AppendLine("      " + d);
                     if (!string.IsNullOrEmpty(a.CatalogSearchUrl))
                         sb.AppendLine("      " + a.CatalogSearchUrl);
                 }
