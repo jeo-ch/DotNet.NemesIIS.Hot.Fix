@@ -99,6 +99,23 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
                 result.Message = L.Get("install.ssuTooOld");
                 return result;
             }
+            if (u == 0x8007000D)
+            {
+                // E_INVALIDARG：包数据无效——语言/架构不匹配、包损坏、或服务栈状态异常
+                // （现场案例：注册表与组件存储版本漂移的机器上，LCU 经 wusa 安装即报此码）。
+                result.Success = false;
+                result.Message = L.Get("install.dataInvalid");
+                return result;
+            }
+            if (u == 0x80070032)
+            {
+                // ERROR_NOT_SUPPORTED(50)：CBS 拒绝应用该包——组件存储损坏或基线版本状态
+                // 不匹配（14393 分支 LCU 的已知故障形态：Package_for_RollupFix 报此码，
+                // 常见根因为 WinSxS 损坏或注册表版本与组件存储实际版本漂移）。
+                result.Success = false;
+                result.Message = L.Get("install.storeStateBad");
+                return result;
+            }
 
             if (run.ExitCode == 0 || run.ExitCode == 3010 || run.ExitCode == 1641)
             {

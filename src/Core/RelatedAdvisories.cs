@@ -137,6 +137,7 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
                 lines.Add(L.Get("adv.oob.diagLanguage"));
                 lines.Add(L.Get("adv.oob.diagSsu"));
                 lines.Add(L.Get("adv.oob.diagDism"));
+                lines.Add(L.Get("adv.oob.diagStore"));
             }
             return lines;
         }

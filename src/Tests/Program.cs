@@ -764,6 +764,26 @@ namespace DotNet.NemesIIS.Hot.Fix.Tests
                 Equal(L.Get("install.ssuTooOld"), r.Message);
                 File.Delete(msu);
             });
+            Run("退出码 0x8007000D→包数据无效排查清单", () =>
+            {
+                var runner = new FakeProcessRunner { ExitCodeToReturn = unchecked((int)0x8007000D) };
+                string msu = Path.Combine(Path.GetTempPath(), "t_dv.msu"); File.WriteAllText(msu, "x");
+                var r = new Installer(runner).Install(msu, PackageKind.Ms, true);
+                False(r.Success);
+                Equal(L.Get("install.dataInvalid"), r.Message);
+                True(r.Message.Contains("0x8007000D"));
+                File.Delete(msu);
+            });
+            Run("退出码 0x80070032→组件存储状态异常处置", () =>
+            {
+                var runner = new FakeProcessRunner { ExitCodeToReturn = unchecked((int)0x80070032) };
+                string msu = Path.Combine(Path.GetTempPath(), "t_ss.msu"); File.WriteAllText(msu, "x");
+                var r = new Installer(runner).Install(msu, PackageKind.Ms, true);
+                False(r.Success);
+                Equal(L.Get("install.storeStateBad"), r.Message);
+                True(r.Message.Contains("restorehealth"));
+                File.Delete(msu);
+            });
             Run("DescribeFailure 解包 TargetInvocationException 露出真因", () =>
             {
                 // 后期绑定把 COM 异常包进 TargetInvocationException，外层 Message 无信息量；
@@ -1295,13 +1315,14 @@ namespace DotNet.NemesIIS.Hot.Fix.Tests
                     null, 14393, 9782);
                 Equal(1, inst[0].DiagnosisLines.Count);
                 True(inst[0].DiagnosisLines[0].Contains(L.Format("adv.oob.diagInstalled", "5143581")));
-                // 低于基线 → 需装 + 3 条前置排查（共 4 行）
+                // 低于基线 → 需装 + 4 条前置排查（共 5 行：语言/SSU/dism/服务栈状态）
                 var below = RelatedAdvisories.For(OsProfile.Win10_1607_Server2016, true, null, true,
                     null, 14393, 9782);
-                Equal(4, below[0].DiagnosisLines.Count);
+                Equal(5, below[0].DiagnosisLines.Count);
                 True(below[0].DiagnosisLines[0].Contains(L.Format("adv.oob.diagNeeded", 14393, 9782, "5143581", "14393.9784")));
                 True(below[0].DiagnosisLines[1].Contains("dism /online /get-intl"));
                 True(below[0].DiagnosisLines[2].Contains("KB5134638"));
+                True(below[0].DiagnosisLines[4].Contains("0x80070032"));
                 // 已达基线 → 已被覆盖口径
                 var cov = RelatedAdvisories.For(OsProfile.Win10_1607_Server2016, true, null, true,
                     null, 14393, 9800);

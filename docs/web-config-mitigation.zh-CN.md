@@ -138,6 +138,7 @@ Get-ChildItem C:\inetpub -Recurse -Filter web.config -ErrorAction SilentlyContin
    - 与 12-08 的 .NET Framework 更新（本文主题）相互独立：12-10 的包累积含当月 Windows 更新但**不含** .NET 更新，两者都要装，一次重启即可覆盖。
    - **怀疑被利用必须轮换 machineKey**：补丁不能收回已泄露的密钥；`validationKey` 与 `decryptionKey` 成对更换、场点一致；删掉 `<machineKey>` 节点不等于轮换。
    - 过渡缓解：WAF 拦截 `(X(`+`/..?`、`%2e%2e`、异常 `WebResource.axd` 等请求形态；收敛受管 `*.js` 处理器与 `WebResource.axd` 暴露面。IIS 日志是主要取证来源（利用不留磁盘痕迹）。
+   - **安装报"不适用/数据无效/不支持该请求"时**（wusa 0x8007000D、dism 0x80070032，现场实测）：多为服务栈状态异常——用 `dism /online /get-intl` 的"映像版本"对比系统 build，两者漂移或差距过大即组件存储损坏/版本漂移。修复顺序：`dism /online /cleanup-image /restorehealth` → `sfc /scannow` → 重启 → 先装最新 SSU 再装带外包；确切原因看 `C:\Windows\Logs\DISM\dism.log` 与 `CBS\CBS.log`。
 
 2. **CVE-2026-145705**（IIS2Bleed，HTTP.sys 处理 HTTP/2/3 多部分范围请求越界读 → 内存泄露 `web.config`/连接串，特定配置可 RCE）：
    - 无独立 KB，随 2026 年 12 月月度累积更新修复（修复基线：17763.9623 / 19044.7940 / 19045.7940 / 20348.6016 / 26100.34029 / 26100.10248 / 26200.10248 / 26300.10248 / 28000.3779；Server 2016 及更早不在受影响清单）。12-10 带外累积包含月更，装其一即达标。
