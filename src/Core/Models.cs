@@ -250,12 +250,25 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
         public int AppPoolCount { get; set; }
         /// <summary>managedRuntimeVersion 为空（No Managed Code，不加载 CLR）的应用池数。</summary>
         public int NoManagedCodePoolCount { get; set; }
+        // ---- CVE-2026-105519（路径与查询解同步）利用前提，只报存在性，绝不输出密钥内容 ----
+        /// <summary>可读配置（机器级 + applicationHost 站点根）中检出静态 machineKey。</summary>
+        public bool StaticMachineKeyDetected { get; set; }
+        /// <summary>静态 machineKey 所在文件（仅位置；密钥值永不读取输出）。</summary>
+        public List<string> StaticMachineKeyLocations { get; set; }
+        /// <summary>检出的 compatibilityMode 值（null = 未检出）。</summary>
+        public string CompatibilityMode { get; set; }
+        /// <summary>检出 Forms 身份验证（105519 绕过所针对的访问限制形态）。</summary>
+        public bool FormsAuthDetected { get; set; }
+        /// <summary>静态扩展名映射到托管处理器的条目（如 "*.js -> System.Web.StaticFileHandler"）。</summary>
+        public List<string> ManagedStaticHandlers { get; set; }
         /// <summary>本地化描述行（扫描时按当前语言生成，含口径说明）。</summary>
         public List<string> Lines { get; set; }
 
         public AspNetConfigInfo()
         {
             Lines = new List<string>();
+            StaticMachineKeyLocations = new List<string>();
+            ManagedStaticHandlers = new List<string>();
         }
     }
 

@@ -127,3 +127,17 @@ Keep a backup of the original `web.config`; delete or revert the changed lines a
 - Searchlight Cyber — [NemesIIS research](https://www.slcyber.io/research/nemesiis)
 
 Related: the [three key principles in the README](../README.md) (a complement to principles 2 and 3).
+
+## Appendix: response checklist for the same-month IIS vulnerabilities (CVE-2026-105519 / CVE-2026-145705)
+
+This document targets CVE-2026-142748 (NemesIIS). Two independent IIS-side vulnerabilities shipped in the same December 2026 batch; the response posture is below (this tool automatically cross-checks the out-of-band KB and the fix baselines when IIS is detected):
+
+1. **CVE-2026-105519** (IIS path/query desynchronization: access-restriction bypass → source/`web.config` disclosure → ViewState forgery and RCE when a static machineKey exists; **exploited in the wild**, CISA KEV 2026-12-10):
+   - Fix = the 2026-12-10 out-of-band update (per OS: Win10 1607/Server 2016 → KB5143581; 1809/2019 → KB5143582; 21H2/22H2 → KB5143583; Server 2022 → KB5143584; Server 2025 → KB5143580; Win11 24H2+ → KB5143579/5143578). **A full reboot is required** (recycling app pools does not count).
+   - Independent from the 12-08 .NET Framework update (this document's topic): the 12-10 package cumulatively includes the monthly Windows update but **not** the .NET update — install both; one reboot covers both.
+   - **If compromise is suspected, rotate the machineKey**: patching cannot retract leaked keys; replace `validationKey` and `decryptionKey` as a pair, consistently across the farm; deleting the `<machineKey>` node is not a rotation.
+   - Transitional mitigation: WAF rules for `(X(` + `/..?`, `%2e%2e`, anomalous `WebResource.axd` request shapes; converge managed `*.js` handler mappings and the `WebResource.axd` exposure. IIS logs are the primary evidence source (the exploit leaves no on-disk traces).
+
+2. **CVE-2026-145705** (IIS2Bleed: HTTP.sys out-of-bounds read on HTTP/2/3 multipart range requests → memory disclosure of `web.config`/connection strings, RCE under specific configurations):
+   - No separate KB; fixed by the December 2026 monthly cumulative update (fixed baselines: 17763.9623 / 19044.7940 / 19045.7940 / 20348.6016 / 26100.34029 / 26100.10248 / 26200.10248 / 26300.10248 / 28000.3779; Server 2016 and earlier are not on the affected list). The 12-10 out-of-band cumulative includes the monthly update, so either one suffices.
+   - Transitional mitigation: when patching cannot happen immediately, set `EnableHttp2Tls` / `EnableHttp2Cleartext` / `EnableHttp3` to 0 under `HKLM\SYSTEM\CurrentControlSet\Services\Http\Parameters` and reboot; monitor for `WEB~1.CON` 404s followed by 206s from the same client.

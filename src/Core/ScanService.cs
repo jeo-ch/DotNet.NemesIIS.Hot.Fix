@@ -68,8 +68,21 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
             // 客户端与服务器不同，按 ProductName 判定服务器代数后传入。
             bool isServer = os.ProductName != null &&
                 os.ProductName.IndexOf("server", StringComparison.OrdinalIgnoreCase) >= 0;
+            // 145705（IIS2Bleed）：HTTP/2/3 启用状态（Http\Parameters DWORD，1=启用）。
+            // 读取失败保持 null（未知），只影响过渡缓解提示，不影响基线判定。
+            bool? http2OrHttp3Enabled = null;
+            try
+            {
+                const string httpParams = @"SYSTEM\CurrentControlSet\Services\Http\Parameters";
+                int h2tls = _osReader.GetInt(httpParams, "EnableHttp2Tls");
+                int h2clear = _osReader.GetInt(httpParams, "EnableHttp2Cleartext");
+                int h3 = _osReader.GetInt(httpParams, "EnableHttp3");
+                http2OrHttp3Enabled = (h2tls == 1 || h2clear == 1 || h3 == 1);
+            }
+            catch (Exception) { }
             snapshot.RelatedAdvisories = RelatedAdvisories.For(
-                os.Profile, iis != null && iis.IisInstalled, _kbChecker, isServer, _kbTimeoutMs);
+                os.Profile, iis != null && iis.IisInstalled, _kbChecker, isServer, _kbTimeoutMs,
+                os.CurrentBuild, os.Ubr, http2OrHttp3Enabled);
             return snapshot;
         }
 

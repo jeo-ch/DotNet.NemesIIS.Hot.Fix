@@ -42,6 +42,42 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
             @"managedRuntimeVersion\s*=\s*""\s*""",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
+        // ---- CVE-2026-105519 利用前提（公开分析：路径与查询解同步）----
+        // 前提 1：静态扩展名（*.js 等）映射到托管处理器 → ASP.NET 管道介入，绕过才有落点。
+        private static readonly Regex HandlersSectionRegex = new Regex(
+            @"<handlers[^>]*>(.*?)</handlers>",
+            RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.Compiled);
+        private static readonly Regex HandlerAddRegex = new Regex(
+            @"<add\s[^>]*?/?>",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex HandlerPathRegex = new Regex(
+            @"path\s*=\s*""(\*\.[a-z0-9]+)""",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex HandlerTypeRegex = new Regex(
+            @"type\s*=\s*""(System\.Web\.[^""\s>]+)""",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        // 前提 2：web.config 泄露 → 静态 machineKey 可被用于 ViewState 伪造与访问维持。
+        private static readonly Regex MachineKeyTagRegex = new Regex(
+            @"<machineKey\b[^>]*>",
+            RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.Compiled);
+        private static readonly Regex ValidationKeyRegex = new Regex(
+            @"validationKey\s*=\s*""([^""]*)""",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        // 前提 3：旧算法兼容模式（HMAC-SHA1 结构复现条件）。
+        private static readonly Regex CompatibilityModeRegex = new Regex(
+            @"compatibilityMode\s*=\s*""([^""]+)""",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        // 前提 0（访问限制形态）：Forms 认证 / URL 授权守卫的路径才是绕过目标。
+        private static readonly Regex FormsAuthRegex = new Regex(
+            @"<authentication\b[^>]*mode\s*=\s*""Forms""",
+            RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.Compiled);
+        // 站点物理路径（applicationHost.config 的 virtualDirectory），用于定位站点级 web.config。
+        private static readonly Regex PhysicalPathRegex = new Regex(
+            @"physicalPath\s*=\s*""([^""]+)""",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        /// <summary>站点级 web.config 扫描上限（防超大机器上遍历过久）。</summary>
+        private const int MaxSiteWebConfigScan = 8;
+
         private readonly IFileTextReader _reader;
         private readonly string _windowsDir;
 
@@ -67,11 +103,15 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
                 Path.Combine(_windowsDir, "Microsoft.NET", "Framework64", "v4.0.30319", "Config", "web.config"),
                 Path.Combine(_windowsDir, "Microsoft.NET", "Framework", "v4.0.30319", "Config", "web.config")
             });
+            string machineWebConfigPath = Path.Combine(
+                _windowsDir, "Microsoft.NET", "Framework64", "v4.0.30319", "Config", "web.config");
             if (webConfig != null)
             {
                 info.Checked = true;
                 info.LegacyPathHandling = ParseLegacyPathHandling(webConfig);
                 info.Cookieless = ParseCookieless(webConfig);
+                // 105519 前提（机器级）：静态 machineKey / 旧算法兼容模式 / Forms 认证。
+                ScanWebConfigFor105519(info, webConfig, machineWebConfigPath);
             }
 
             string appHost = _reader.ReadAllText(Path.Combine(
@@ -85,6 +125,10 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
                 info.NoManagedCodePoolCount = CountMatches(NoManagedCodeRegex, poolsXml);
                 if (info.Cookieless == CookielessState.Unknown)
                     info.Cookieless = ParseCookieless(appHost);
+                // 105519 前提 1：静态扩展名 → 托管处理器映射（ASP.NET 管道介入面）。
+                ScanManagedStaticHandlers(info, appHost);
+                // 105519 前提（站点级，可读才查）：各站点根 web.config 的 machineKey 等。
+                ScanSiteWebConfigs(info, appHost);
             }
 
             BuildLines(info);
@@ -121,7 +165,99 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
             {
                 info.Lines.Add(L.Get("config.appHostNoAccess"));
             }
+            Append105519Lines(info);
             info.Lines.Add(L.Get("config.scopeNote"));
+        }
+
+        /// <summary>CVE-2026-105519 利用前提的姿态行（仅当至少一处配置可读时输出）。</summary>
+        private static void Append105519Lines(AspNetConfigInfo info)
+        {
+            if (!info.Checked && !info.AppHostChecked) return;
+
+            if (info.ManagedStaticHandlers.Count > 0)
+            {
+                string shown = string.Join(", ", info.ManagedStaticHandlers.GetRange(
+                    0, Math.Min(4, info.ManagedStaticHandlers.Count)).ToArray());
+                if (info.ManagedStaticHandlers.Count > 4) shown += " …";
+                info.Lines.Add(L.Format("config.105519.handlersFound", shown));
+            }
+            else
+            {
+                info.Lines.Add(L.Get("config.105519.handlersNone"));
+            }
+
+            if (info.StaticMachineKeyDetected)
+            {
+                info.Lines.Add(L.Format("config.105519.machineKeyFound",
+                    string.Join(", ", info.StaticMachineKeyLocations.ToArray())));
+            }
+            else
+            {
+                info.Lines.Add(L.Get("config.105519.machineKeyNone"));
+            }
+
+            if (info.CompatibilityMode != null)
+                info.Lines.Add(L.Format("config.105519.compat", info.CompatibilityMode));
+            if (info.FormsAuthDetected)
+                info.Lines.Add(L.Get("config.105519.forms"));
+            info.Lines.Add(L.Get("config.105519.scope"));
+        }
+
+        /// <summary>扫描一段 web.config 文本的 105519 前提；命中静态 machineKey 时记录文件位置。
+        /// 安全口径：只判存在性，密钥值不读取、不存储、不输出。</summary>
+        private void ScanWebConfigFor105519(AspNetConfigInfo info, string content, string locationForReport)
+        {
+            foreach (Match tag in MachineKeyTagRegex.Matches(content ?? string.Empty))
+            {
+                Match vk = ValidationKeyRegex.Match(tag.Value);
+                if (!vk.Success) continue;
+                string key = (vk.Groups[1].Value ?? string.Empty).Trim();
+                if (key.Length == 0) continue;
+                if (key.IndexOf("AutoGenerate", StringComparison.OrdinalIgnoreCase) >= 0) continue;
+                info.StaticMachineKeyDetected = true;
+                if (!info.StaticMachineKeyLocations.Contains(locationForReport))
+                    info.StaticMachineKeyLocations.Add(locationForReport);
+            }
+            Match compat = CompatibilityModeRegex.Match(content ?? string.Empty);
+            if (compat.Success && info.CompatibilityMode == null)
+                info.CompatibilityMode = compat.Groups[1].Value;
+            if (FormsAuthRegex.IsMatch(content ?? string.Empty))
+                info.FormsAuthDetected = true;
+        }
+
+        /// <summary>applicationHost.config 的 handlers 节：静态扩展名 → 托管处理器。</summary>
+        private static void ScanManagedStaticHandlers(AspNetConfigInfo info, string appHost)
+        {
+            foreach (Match section in HandlersSectionRegex.Matches(appHost ?? string.Empty))
+            {
+                foreach (Match add in HandlerAddRegex.Matches(section.Groups[1].Value))
+                {
+                    Match path = HandlerPathRegex.Match(add.Value);
+                    Match type = HandlerTypeRegex.Match(add.Value);
+                    if (!path.Success || !type.Success) continue;
+                    string entry = path.Groups[1].Value + " -> " + type.Groups[1].Value;
+                    if (!info.ManagedStaticHandlers.Contains(entry))
+                        info.ManagedStaticHandlers.Add(entry);
+                }
+            }
+        }
+
+        /// <summary>按 applicationHost.config 的站点物理路径逐个读取站点根 web.config（上限保护，
+        /// 无权限/不存在时静默跳过——姿态参考，缺检不等于安全）。</summary>
+        private void ScanSiteWebConfigs(AspNetConfigInfo info, string appHost)
+        {
+            var seen = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            int scanned = 0;
+            foreach (Match m in PhysicalPathRegex.Matches(appHost ?? string.Empty))
+            {
+                if (scanned >= MaxSiteWebConfigScan) break;
+                string root = (m.Groups[1].Value ?? string.Empty).Trim();
+                if (root.Length == 0 || !seen.Add(root)) continue;
+                scanned++;
+                string text = _reader.ReadAllText(Path.Combine(root, "web.config"));
+                if (text != null)
+                    ScanWebConfigFor105519(info, text, Path.Combine(root, "web.config"));
+            }
         }
 
         private static LegacyPathHandlingState ParseLegacyPathHandling(string content)

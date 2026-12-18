@@ -28,7 +28,8 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
         /// Server 2025 → KB5143580；Win11 24H2/25H2 客户端 → KB5143579（官方适用列表已核实，
         /// 且 KB5143579 对 24H2 仅适用企业版/教育版）。
         /// </summary>
-        public static List<RelatedAdvisory> For(OsProfile profile, bool iisInstalled, IKbInstalledChecker kbChecker, bool isServer, int? timeoutMs = null)
+        public static List<RelatedAdvisory> For(OsProfile profile, bool iisInstalled, IKbInstalledChecker kbChecker, bool isServer, int? timeoutMs = null,
+            int osBuild = 0, int osUbr = 0, bool? http2OrHttp3Enabled = null)
         {
             var list = new List<RelatedAdvisory>();
             if (!iisInstalled) return list;
@@ -49,15 +50,35 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
                 oob.CatalogSearchUrl = CatalogSearchRoot + Uri.EscapeDataString("KB" + oobKb);
             list.Add(oob);
 
-            // 2) CVE-2026-145705（IIS2Bleed）—— 随 12 月 Windows 月度更新修复，无独立 .NET KB
-            list.Add(new RelatedAdvisory
+            // 2) CVE-2026-145705（IIS2Bleed）—— 随 12 月 Windows 月度更新修复，无独立 .NET KB。
+            //    修复以 OS build 基线衡量（12-10 带外累积包含月更，装其一即达标）：
+            //    本机 build ≥ 基线 → 已覆盖；低于基线 → 需装最新累积更新；早期 OS 不在受影响清单。
+            var bleed = new RelatedAdvisory
             {
                 CveId = "CVE-2026-145705",
                 Title = L.Get("adv.145705.title"),
                 OfficialPageUrl = MsrcRoot + "CVE-2026-145705",
                 KbState = KbInstallState.NotChecked,
                 Note = L.Get("adv.145705.note")
-            });
+            };
+            Iis2BleedStatus bleedStatus = EvaluateIis2Bleed(profile, isServer, osBuild, osUbr);
+            string baseline = Iis2BleedBaseline(profile, isServer, osBuild);
+            switch (bleedStatus)
+            {
+                case Iis2BleedStatus.BelowBaseline:
+                    bleed.Note += " " + L.Format("adv.145705.belowBaseline", osBuild, osUbr, baseline);
+                    if (http2OrHttp3Enabled == true)
+                        bleed.Note += " " + L.Get("adv.145705.h2Mitigation");
+                    break;
+                case Iis2BleedStatus.Covered:
+                    bleed.Note += " " + L.Format("adv.145705.covered", osBuild, osUbr, baseline);
+                    break;
+                case Iis2BleedStatus.NotAffected:
+                    bleed.Note += " " + L.Get("adv.145705.notAffected");
+                    break;
+                // Unknown：保留通用提示（画像不确定/build 缺失时保守不下结论）。
+            }
+            list.Add(bleed);
 
             // 3) CVE-2026-118158 —— 同批 Exchange RCE（Exchange 载体通常也是 IIS）
             list.Add(new RelatedAdvisory
@@ -86,6 +107,7 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
         /// 已对照微软官方支持页核实：KB5143584（Server 2022，OS Build 20348.6019）、
         /// KB5143580（Server 2025，OS Build 26100.34034）、KB5143579（Win11 26H2/25H2 全版本、
         /// 24H2 仅企业版/教育版）、KB5143578（Win11 26H1）。其余条目来自多家安全媒体的一致整理。
+        /// 2026-12-17 交叉核验：与两篇独立公开分析（含微软客户指南转载）的 KB 表逐项一致。
         /// </summary>
         private static string OobKbFor(OsProfile profile, bool isServer)
         {
@@ -103,6 +125,65 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
                 case OsProfile.Win11_26H2: return "5143579";
                 default: return null;
             }
+        }
+
+        /// <summary>CVE-2026-145705（IIS2Bleed，HTTP.sys HTTP/2/3 范围请求越界读）的本机覆盖状态。</summary>
+        public enum Iis2BleedStatus
+        {
+            /// <summary>画像不确定或 build 缺失——不下结论。</summary>
+            Unknown,
+            /// <summary>不在官方受影响清单（更早的 OS 无 HTTP/2/3 载体形态）。</summary>
+            NotAffected,
+            /// <summary>受影响且本机 build 低于修复基线。</summary>
+            BelowBaseline,
+            /// <summary>本机 build 已达修复基线（月度或 12-10 带外累积均已覆盖）。</summary>
+            Covered
+        }
+
+        /// <summary>
+        /// 145705 修复基线（2026 年 12 月月更；12-10 带外累积包含月更，装其一即达标）。
+        /// 来源：官方受影响版本清单的"修复后版本"下限。Win11 24H2/25H2 共用画像按 build
+        /// 前缀拆分（26100=24H2/Server2025，26200=25H2）。返回 null = 无基线（不受影响或未知）。
+        /// </summary>
+        private static string Iis2BleedBaseline(OsProfile profile, bool isServer, int osBuild)
+        {
+            switch (profile)
+            {
+                case OsProfile.Win10_1809_Server2019: return "17763.9623";
+                case OsProfile.Win10_21H2: return "19044.7940";
+                case OsProfile.Win10_22H2: return "19045.7940";
+                case OsProfile.Server2022: return "20348.6016";
+                case OsProfile.Win11_24H2_25H2_Server2025:
+                    if (isServer) return "26100.34029";
+                    return osBuild >= 26200 ? "26200.10248" : "26100.10248";
+                case OsProfile.Win11_26H1: return "28000.3779";
+                case OsProfile.Win11_26H2: return "26300.10248";
+                // Win10 1607/Server 2016 及更早：不在官方受影响清单（无 HTTP/2/3 载体形态）。
+                case OsProfile.Win10_1607_Server2016: return null;
+                default: return null; // Unknown / LegacyUnsupported / 23H2 停服：不下结论
+            }
+        }
+
+        /// <summary>本机 build 相对基线的覆盖判定（纯函数）。</summary>
+        public static Iis2BleedStatus EvaluateIis2Bleed(OsProfile profile, bool isServer, int osBuild, int osUbr)
+        {
+            string baseline = Iis2BleedBaseline(profile, isServer, osBuild);
+            if (baseline == null)
+            {
+                switch (profile)
+                {
+                    case OsProfile.Win10_1607_Server2016: return Iis2BleedStatus.NotAffected;
+                    default: return Iis2BleedStatus.Unknown;
+                }
+            }
+            if (osBuild <= 0) return Iis2BleedStatus.Unknown;
+            // 基线为两段式 "{OS Build}.{UBR}"（如 17763.9623 = build 17763、UBR 9623）。
+            string[] b = baseline.Split('.');
+            int baseBuild = int.Parse(b[0]);
+            int baseUbr = b.Length > 1 ? int.Parse(b[1]) : 0;
+            if (osBuild > baseBuild) return Iis2BleedStatus.Covered;
+            if (osBuild < baseBuild) return Iis2BleedStatus.BelowBaseline;
+            return osUbr >= baseUbr ? Iis2BleedStatus.Covered : Iis2BleedStatus.BelowBaseline;
         }
     }
 }

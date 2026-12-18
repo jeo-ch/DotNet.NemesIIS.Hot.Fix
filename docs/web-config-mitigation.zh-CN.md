@@ -128,3 +128,17 @@ Get-ChildItem C:\inetpub -Recurse -Filter web.config -ErrorAction SilentlyContin
 - 腾讯云安全通告：https://cloud.tencent.com.cn/announce/detail/2613
 
 相关：本工具 README 中的[三条处理原则](../README.zh-CN.md)（第 2、3 条的补充）。
+
+## 附：同月 IIS 漏洞的应急处置清单（CVE-2026-105519 / CVE-2026-145705）
+
+本文主体针对 CVE-2026-142748（NemesIIS）。2026 年 12 月同批还有两个相互独立的 IIS 侧漏洞，处置口径如下（本工具会在检测到 IIS 时自动核对带外 KB 并比对修复基线）：
+
+1. **CVE-2026-105519**（IIS 路径与查询解同步，访问限制绕过 → 源码/`web.config` 泄露 → 静态 machineKey 时可伪造 ViewState 走到 RCE；**已在野利用**，CISA KEV 12-10 收录）：
+   - 修复 = 2026-12-10 带外更新（按 OS：Win10 1607/Server 2016 → KB5143581；1809/2019 → KB5143582；21H2/22H2 → KB5143583；Server 2022 → KB5143584；Server 2025 → KB5143580；Win11 24H2+ → KB5143579/5143578），**装完必须整机重启**（回收应用池不算）。
+   - 与 12-08 的 .NET Framework 更新（本文主题）相互独立：12-10 的包累积含当月 Windows 更新但**不含** .NET 更新，两者都要装，一次重启即可覆盖。
+   - **怀疑被利用必须轮换 machineKey**：补丁不能收回已泄露的密钥；`validationKey` 与 `decryptionKey` 成对更换、场点一致；删掉 `<machineKey>` 节点不等于轮换。
+   - 过渡缓解：WAF 拦截 `(X(`+`/..?`、`%2e%2e`、异常 `WebResource.axd` 等请求形态；收敛受管 `*.js` 处理器与 `WebResource.axd` 暴露面。IIS 日志是主要取证来源（利用不留磁盘痕迹）。
+
+2. **CVE-2026-145705**（IIS2Bleed，HTTP.sys 处理 HTTP/2/3 多部分范围请求越界读 → 内存泄露 `web.config`/连接串，特定配置可 RCE）：
+   - 无独立 KB，随 2026 年 12 月月度累积更新修复（修复基线：17763.9623 / 19044.7940 / 19045.7940 / 20348.6016 / 26100.34029 / 26100.10248 / 26200.10248 / 26300.10248 / 28000.3779；Server 2016 及更早不在受影响清单）。12-10 带外累积包含月更，装其一即达标。
+   - 过渡缓解：无法立即打补丁时，将 `HKLM\SYSTEM\CurrentControlSet\Services\Http\Parameters` 下 `EnableHttp2Tls` / `EnableHttp2Cleartext` / `EnableHttp3` 置 0 并重启；监控 `WEB~1.CON` 404 后紧跟同客户端 206 的日志形态。

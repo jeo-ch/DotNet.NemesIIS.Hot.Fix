@@ -1118,6 +1118,58 @@ namespace DotNet.NemesIIS.Hot.Fix.Tests
                 Equal(2, info.AppPoolCount);
                 Equal(1, info.NoManagedCodePoolCount);
             });
+            Run("【105519 前提】.js 托管处理器 + 站点静态 machineKey + 旧算法 + Forms 全检出", () =>
+            {
+                var reader = new FakeFileTextReader();
+                reader.Files[webConfig] =
+                    "<configuration><system.web><authentication mode=\"Forms\" loginUrl=\"login.aspx\" />" +
+                    "<compilation compatibilityMode=\"Framework20SP1\" /></system.web></configuration>";
+                reader.Files[appHost] =
+                    "<configuration><system.applicationHost><applicationPools><add name=\"P\" managedRuntimeVersion=\"v4.0\" /></applicationPools>" +
+                    "<location path=\"Default Web Site\" overrideModeInherited=\"true\"><system.webServer><handlers>" +
+                    "<add name=\"JavaScript\" path=\"*.js\" verb=\"*\" type=\"System.Web.StaticFileHandler\" />" +
+                    "</handlers></system.webServer></location></system.applicationHost>" +
+                    "<sites><site name=\"Default Web Site\" id=\"1\"><application path=\"/\" applicationPool=\"P\">" +
+                    "<virtualDirectory path=\"/\" physicalPath=\"D:\\sites\\app1\" /></application></site></sites></configuration>";
+                string siteConfig = Path.Combine("D:\\sites\\app1", "web.config"); // 与生产代码同一构造，跨平台分隔符一致
+                reader.Files[siteConfig] =
+                    "<configuration><system.web><machineKey validationKey=\"4F2A1C...\" decryptionKey=\"9E7B3D...\" validation=\"SHA1\" />" +
+                    "</system.web></configuration>";
+                var info = new AspNetConfigInspector(reader, _win).Inspect();
+                True(info.FormsAuthDetected);
+                Equal("Framework20SP1", info.CompatibilityMode);
+                Equal(1, info.ManagedStaticHandlers.Count);
+                True(info.ManagedStaticHandlers[0].StartsWith("*.js -> System.Web."));
+                True(info.StaticMachineKeyDetected);
+                Equal(1, info.StaticMachineKeyLocations.Count);
+                string joined = string.Join("|", info.Lines.ToArray());
+                // 注意：报告行是 L.Format 后的成品，断言需按同参数重建（不能拿含 {0} 的模板去 Contains）
+                True(joined.Contains(L.Format("config.105519.handlersFound",
+                    string.Join(", ", info.ManagedStaticHandlers.ToArray()))));
+                True(joined.Contains(L.Format("config.105519.machineKeyFound",
+                    string.Join(", ", info.StaticMachineKeyLocations.ToArray()))));
+                True(joined.Contains(L.Format("config.105519.compat", "Framework20SP1")));
+                // 安全口径：报告行里绝不出现密钥值本体
+                False(joined.Contains("4F2A1C"));
+            });
+            Run("【105519 前提】AutoGenerate machineKey 不算静态密钥；无落点时给否定行", () =>
+            {
+                var reader = new FakeFileTextReader();
+                reader.Files[webConfig] = "<configuration></configuration>";
+                reader.Files[appHost] =
+                    "<configuration><system.applicationHost><handlers>" +
+                    "<add name=\"StaticFile\" path=\"*.static\" verb=\"*\" type=\"System.Web.RightClick.InsertableHandler\" />" +
+                    "</handlers><applicationPools><add name=\"P\" managedRuntimeVersion=\"v4.0\" /></applicationPools></system.applicationHost></configuration>";
+                string machineKeyWeb = Path.Combine(_win, "Microsoft.NET", "Framework64", "v4.0.30319", "Config", "web.config");
+                reader.Files[machineKeyWeb] =
+                    "<configuration><system.web><machineKey validationKey=\"AutoGenerate,IsolateApps\" decryptionKey=\"AutoGenerate,IsolateApps\" />" +
+                    "</system.web></configuration>";
+                var info = new AspNetConfigInspector(reader, _win).Inspect();
+                False(info.StaticMachineKeyDetected);
+                Equal(1, info.ManagedStaticHandlers.Count); // *.static 也是托管处理器映射
+                string joined = string.Join("|", info.Lines.ToArray());
+                True(joined.Contains(L.Get("config.105519.machineKeyNone")));
+            });
             Run("IisDetector 仅在 ASP.NET 已注册时做姿态检查", () =>
             {
                 var iisFake = new FakeIisInspector { Installed = true, AspNetRegistered = false };
@@ -1174,6 +1226,47 @@ namespace DotNet.NemesIIS.Hot.Fix.Tests
                 Equal("CVE-2026-118158", list[2].CveId);
                 True(list[0].CatalogSearchUrl.Contains("KB5143584"));
                 True(list[0].OfficialPageUrl.Contains("CVE-2026-105519"));
+            });
+            Run("【145705 基线】build 对照：低于→Below、达标→Covered、早期 OS→NotAffected", () =>
+            {
+                // 现场真实案例：Server 2019 build 17763.7314 < 基线 17763.9623
+                Equal(RelatedAdvisories.Iis2BleedStatus.BelowBaseline,
+                    RelatedAdvisories.EvaluateIis2Bleed(OsProfile.Win10_1809_Server2019, true, 17763, 7314));
+                Equal(RelatedAdvisories.Iis2BleedStatus.Covered,
+                    RelatedAdvisories.EvaluateIis2Bleed(OsProfile.Win10_1809_Server2019, true, 17763, 9700));
+                Equal(RelatedAdvisories.Iis2BleedStatus.Covered,
+                    RelatedAdvisories.EvaluateIis2Bleed(OsProfile.Win10_1809_Server2019, true, 17764, 0));
+                // 共用画像按 build 前缀拆 24H2/25H2：26200 段 → 26200.10248
+                Equal(RelatedAdvisories.Iis2BleedStatus.BelowBaseline,
+                    RelatedAdvisories.EvaluateIis2Bleed(OsProfile.Win11_24H2_25H2_Server2025, false, 26200, 10000));
+                Equal(RelatedAdvisories.Iis2BleedStatus.Covered,
+                    RelatedAdvisories.EvaluateIis2Bleed(OsProfile.Win11_24H2_25H2_Server2025, false, 26200, 10248));
+                // Server 2025（同 26100 段）→ 26100.34029
+                Equal(RelatedAdvisories.Iis2BleedStatus.Covered,
+                    RelatedAdvisories.EvaluateIis2Bleed(OsProfile.Win11_24H2_25H2_Server2025, true, 26100, 34034));
+                // Server 2016 不在受影响清单；23H2/Unknown 不下结论
+                Equal(RelatedAdvisories.Iis2BleedStatus.NotAffected,
+                    RelatedAdvisories.EvaluateIis2Bleed(OsProfile.Win10_1607_Server2016, true, 14393, 9782));
+                Equal(RelatedAdvisories.Iis2BleedStatus.Unknown,
+                    RelatedAdvisories.EvaluateIis2Bleed(OsProfile.Win11_23H2, false, 22631, 4000));
+                Equal(RelatedAdvisories.Iis2BleedStatus.Unknown,
+                    RelatedAdvisories.EvaluateIis2Bleed(OsProfile.Win10_1809_Server2019, true, 0, 0));
+            });
+            Run("【145705 基线】备注并入判定；H2/H3 启用且低于基线→附过渡缓解", () =>
+            {
+                var below = RelatedAdvisories.For(OsProfile.Win10_1809_Server2019, true, null, true,
+                    null, 17763, 7314, true);
+                True(below[1].Note.Contains(L.Format("adv.145705.belowBaseline", 17763, 7314, "17763.9623")));
+                True(below[1].Note.Contains(L.Get("adv.145705.h2Mitigation")));
+                var belowNoH2 = RelatedAdvisories.For(OsProfile.Win10_1809_Server2019, true, null, true,
+                    null, 17763, 7314, false);
+                False(belowNoH2[1].Note.Contains(L.Get("adv.145705.h2Mitigation")));
+                var covered = RelatedAdvisories.For(OsProfile.Win10_1809_Server2019, true, null, true,
+                    null, 17763, 9700, null);
+                True(covered[1].Note.Contains(L.Format("adv.145705.covered", 17763, 9700, "17763.9623")));
+                // 旧签名调用（无 build 信息）保持通用提示，行为向后兼容
+                var legacy = RelatedAdvisories.For(OsProfile.Win10_1809_Server2019, true, null, true);
+                Equal(L.Get("adv.145705.note"), legacy[1].Note);
             });
             Run("停服画像：无带外 KB 且备注含升级提示", () =>
             {
