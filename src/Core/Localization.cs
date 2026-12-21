@@ -513,6 +513,15 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
             Add("config.105519.compat", "  [105519 前提] compatibilityMode={0}——旧算法兼容模式，ViewState 链的前置条件之一", "  [105519 precondition] compatibilityMode={0} - legacy crypto compatibility mode, a prerequisite of the ViewState chain");
             Add("config.105519.forms", "  [105519 前提] 检出 Forms 身份验证——访问限制绕过的典型目标形态", "  [105519 precondition] Forms authentication detected - the typical target shape of the access-restriction bypass");
             Add("config.105519.scope", "  注：以上为 CVE-2026-105519（路径与查询解同步）的利用前提参考，仅覆盖机器级与可读站点配置；\"未发现\"不等于不受影响，修复仍以带外更新为准。", "  Note: the items above are CVE-2026-105519 (path/query desynchronization) exploit-precondition references, covering machine-level and readable site configuration only; absence does not mean unaffected - the out-of-band update remains the fix.");
+            // nemesiis-waf 缓解层状态（只读检测；详见内嵌缓解指南附录的部署/回滚说明）
+            Add("report.section.waf", "【缓解层（nemesiis-waf）】", "[Mitigation layer (nemesiis-waf)]");
+            Add("waf.notInstalled", "未部署 nemesiis-waf 缓解层（可选：原生 IIS 全局模块，在 HTTP.sys 层按原始字节拦截 NemesIIS 利用请求；部署/回滚见缓解指南附录）", "nemesiis-waf mitigation layer not deployed (optional: native IIS global module blocking NemesIIS exploit requests at the HTTP.sys layer on raw bytes; see the mitigation guide appendix for deployment/rollback)");
+            Add("waf.bypassed", "nemesiis-waf 已部署但处于紧急旁路（ini enabled=0，5 秒内热生效；确认风险解除后改回 enabled=1）", "nemesiis-waf is deployed but in emergency bypass (ini enabled=0, hot-reloaded within 5s; set it back to enabled=1 once the risk is resolved)");
+            Add("waf.installedEnabled", "nemesiis-waf 已部署并启用（模式={0}，全局模块注册={1}）", "nemesiis-waf is deployed and enabled (mode={0}, global module registered={1})");
+            Add("waf.modeUnknown", "未知", "unknown");
+            Add("waf.audit", "WAF 审计日志：累计拦截 BLOCK {0} 次 / 观察 DETECT {1} 次；最近一次拦截：{2}（JSONL 明细见 %ProgramData%\\nemesiis-waf\\audit.jsonl）", "WAF audit log: {0} BLOCK(s) / {1} DETECT(s) in total; last block: {2} (JSONL details in %ProgramData%\\nemesiis-waf\\audit.jsonl)");
+            Add("waf.auditNoBlock", "WAF 审计日志：无拦截记录（观察 DETECT {0} 次）", "WAF audit log: no blocked requests (DETECT observed {0} time(s))");
+            Add("waf.recommend", "本机 OS 已无官方补丁：建议部署 nemesiis-waf 缓解层作为 server 级临时缓解（与 web.config 缓解开关互补；部署/回滚/紧急旁路见缓解指南附录）", "This OS has no official patch left: deploying the nemesiis-waf mitigation layer is recommended as a server-level temporary mitigation (complements the web.config mitigation switches; see the mitigation guide appendix for deployment/rollback/emergency bypass)");
 
             // ---------- 同月相关漏洞提示 ----------
             Add("report.section.related", "【关联风险提示（同月 IIS/ASP.NET 漏洞）】", "[Related Advisories (same-month IIS/ASP.NET vulnerabilities)]");

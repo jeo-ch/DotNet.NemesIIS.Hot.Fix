@@ -351,6 +351,12 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
             }
             catch (Exception) { return null; }
         }
+
+        public bool FileExists(string path)
+        {
+            try { return File.Exists(path); }
+            catch (Exception) { return false; }
+        }
     }
 
     /// <summary>

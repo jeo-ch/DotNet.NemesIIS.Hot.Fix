@@ -69,6 +69,8 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
     public interface IFileTextReader
     {
         string ReadAllText(string path);
+        /// <summary>文件是否存在（存在性探测；无权限/不存在返回 false）。</summary>
+        bool FileExists(string path);
     }
 
     /// <summary>下载进度信息：已接收字节数与可选的总量（服务器未返回 Content-Length 时为 null）。</summary>

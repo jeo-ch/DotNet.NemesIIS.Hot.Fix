@@ -1199,6 +1199,74 @@ namespace DotNet.NemesIIS.Hot.Fix.Tests
                 var info2 = new IisDetector(new FakeIisInspector(), inspector).Detect();
                 NotNull(info2.Config);
             });
+            Run("【WAF】未部署→notInstalled 行", () =>
+            {
+                var info = new NemesiisWafInspector(new FakeFileTextReader(), _win, "C:\\PF", "C:\\PD").Inspect();
+                False(info.Installed);
+                IsNull(info.Enabled);
+                Equal(1, info.Lines.Count);
+                Equal(L.Get("waf.notInstalled"), info.Lines[0]);
+            });
+            Run("【WAF】已部署启用 strict + 注册齐全", () =>
+            {
+                var reader = new FakeFileTextReader();
+                string dir = Path.Combine("C:\\PF", "nemesiis-waf");
+                reader.ExistsOnly.Add(Path.Combine(dir, "nemesiis_waf_x64.dll"));
+                reader.Files[Path.Combine(dir, "nemesiis_waf.ini")] = "[nemesiis_waf]\nenabled=1\nnemesiis_mode=strict\n";
+                reader.Files[Path.Combine(_win, "System32", "inetsrv", "config", "applicationHost.config")] =
+                    "<configuration><system.applicationHost><globalModules>" +
+                    "<add name=\"NemesIISWaf64\" image=\"C:\\Program Files\\nemesiis-waf\\nemesiis_waf_x64.dll\" />" +
+                    "</globalModules></system.applicationHost>" +
+                    "<location path=\"\" overrideMode=\"Allow\"><system.webServer><modules>" +
+                    "<add name=\"NemesIISWaf64\" />" +
+                    "</modules></system.webServer></location></configuration>";
+                var info = new NemesiisWafInspector(reader, _win, "C:\\PF", "C:\\PD").Inspect();
+                True(info.Installed);
+                Equal(true, info.Enabled);
+                Equal("strict", info.Mode);
+                True(info.Registered);
+                Equal(1, info.Lines.Count);
+                True(info.Lines[0].Contains(L.Format("waf.installedEnabled", "strict", L.Get("text.yes"))));
+            });
+            Run("【WAF】enabled=0 紧急旁路 + 未注册", () =>
+            {
+                var reader = new FakeFileTextReader();
+                string dir = Path.Combine("C:\\PF", "nemesiis-waf");
+                reader.ExistsOnly.Add(Path.Combine(dir, "nemesiis_waf_x86.dll"));
+                reader.Files[Path.Combine(dir, "nemesiis_waf.ini")] = "enabled=0\nnemesiis_mode=observe_quotes\n";
+                var info = new NemesiisWafInspector(reader, _win, "C:\\PF", "C:\\PD").Inspect();
+                True(info.Installed);
+                Equal(false, info.Enabled);
+                False(info.Registered);
+                Equal(L.Get("waf.bypassed"), info.Lines[0]);
+            });
+            Run("【WAF】审计日志计数与最近拦截时间", () =>
+            {
+                var reader = new FakeFileTextReader();
+                string dir = Path.Combine("C:\\PF", "nemesiis-waf");
+                reader.ExistsOnly.Add(Path.Combine(dir, "nemesiis_waf_x64.dll"));
+                reader.Files[Path.Combine(dir, "nemesiis_waf.ini")] = "enabled=1\nnemesiis_mode=strict\n";
+                reader.Files[Path.Combine("C:\\PD", "nemesiis-waf", "audit.jsonl")] =
+                    "{\"@timestamp\":\"2026-12-19T01:00:00.000Z\",\"action\":\"BLOCK\",\"rule_id\":\"nemesiis-2-dot-traversal\"}\n" +
+                    "{\"@timestamp\":\"2026-12-19T02:00:00.000Z\",\"action\":\"DETECT\",\"rule_id\":\"nemesiis-3-observe\"}\n" +
+                    "{\"@timestamp\":\"2026-12-20T03:30:00.000Z\",\"action\":\"BLOCK\",\"rule_id\":\"nemesiis-0-codegen-breakout\"}\n";
+                var info = new NemesiisWafInspector(reader, _win, "C:\\PF", "C:\\PD").Inspect();
+                Equal(2, info.BlockCount);
+                Equal(1, info.DetectCount);
+                Equal("2026-12-20T03:30:00.000Z", info.LastBlockAt);
+                True(info.Lines[1].Contains(L.Format("waf.audit", 2, 1, "2026-12-20T03:30:00.000Z")));
+            });
+            Run("【WAF】端到端：缓解层状态进入报告", () =>
+            {
+                var reader = new FakeFileTextReader();
+                reader.Files[webConfig] = "<configuration></configuration>";
+                var snap = new ScanService(Win10_22H2Reg(), NetFx48Reg(), Files48("4.8.4813.0"),
+                    new FakeIisInspector(), _win, null, null, reader).Scan();
+                NotNull(snap.Waf);
+                string report = ReportGenerator.Generate(snap);
+                True(report.Contains(L.Get("report.section.waf")));
+                True(report.Contains(L.Get("waf.notInstalled")));
+            });
             Run("端到端：配置姿态进入报告（IIS 节）", () =>
             {
                 var reader = new FakeFileTextReader();

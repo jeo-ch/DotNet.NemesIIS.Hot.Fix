@@ -142,3 +142,14 @@ This document targets CVE-2026-142748 (NemesIIS). Two independent IIS-side vulne
 2. **CVE-2026-145705** (IIS2Bleed: HTTP.sys out-of-bounds read on HTTP/2/3 multipart range requests → memory disclosure of `web.config`/connection strings, RCE under specific configurations):
    - No separate KB; fixed by the December 2026 monthly cumulative update (fixed baselines: 17763.9623 / 19044.7940 / 19045.7940 / 20348.6016 / 26100.34029 / 26100.10248 / 26200.10248 / 26300.10248 / 28000.3779; Server 2016 and earlier are not on the affected list). The 12-10 out-of-band cumulative includes the monthly update, so either one suffices.
    - Transitional mitigation: when patching cannot happen immediately, set `EnableHttp2Tls` / `EnableHttp2Cleartext` / `EnableHttp3` to 0 under `HKLM\SYSTEM\CurrentControlSet\Services\Http\Parameters` and reboot; monitor for `WEB~1.CON` 404s followed by 206s from the same client.
+
+## Appendix: the nemesiis-waf mitigation layer (server-level blocking; a stronger option than the web.config switches above)
+
+For **out-of-support OSes with no official patch**, the web.config switches above only cover applications you can reconfigure; [nemesiis-waf](https://github.com/jeo-ch/nemesiis-waf) (native C++ IIS global module, MIT, zero dependencies, ~200KB x2) blocks NemesIIS exploit requests on raw bytes at HTTP.sys **before** they enter the IIS pipeline - one install covers every site and app pool (IIS 7.0-10.0 / Server 2008-2022, including 32-bit pools). This tool auto-detects its install/enable/block status in the [Mitigation layer] report section.
+
+- **Install** (admin cmd): `scripts\install-iis-module.bat` (automatic appcmd snapshot backup + ACL lockdown; `strict` is the recommended mode; use `observe_quotes` for download sites whose filenames contain CJK curly quotes)
+- **Verify**: `bin\nemesiis_waf_verify.exe --host 127.0.0.1 --port 80 --domain <site-binding>` (raw-TCP probe - do not use a browser; client-side normalization hides the attack bytes)
+- **Audit**: `C:\ProgramData\nemesiis-waf\audit.jsonl` (per-event BLOCK/DETECT JSONL, rotates at 20 MiB) + IIS logs with `sc-status=403`
+- **Emergency bypass** (zero downtime): set `enabled=0` in `C:\Program Files\nemesiis-waf\nemesiis_waf.ini` - hot-reloaded within 5 seconds, no iisreset needed
+- **Rollback**: `uninstall-iis-module.bat --recycle` (clean uninstall) / `--purge` (full removal) / `--restore <snapshot-name>` (restore the pre-install applicationHost.config)
+- **Boundaries (important)**: the WAF is a mitigation, not a patch - rules cover the public exploit shapes and can be bypassed by variants; on machines where the patch can be installed, **the patch always wins**, with the WAF as defense in depth only.

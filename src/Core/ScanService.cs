@@ -60,7 +60,9 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
                 Os = os,
                 Iis = iis,
                 Frameworks = frameworks,
-                Reboot = _rebootSignals == null ? null : new RebootDetector(_rebootSignals, _bootTimeUtc).Detect()
+                Reboot = _rebootSignals == null ? null : new RebootDetector(_rebootSignals, _bootTimeUtc).Detect(),
+                // nemesiis-waf 缓解层状态：与配置姿态同 gate（注入文件读取器才检查），只读降级。
+                Waf = _configFiles == null ? null : new NemesiisWafInspector(_configFiles, _windowsDir).Inspect()
             };
 
             CrossCheckKb(snapshot);
@@ -208,6 +210,16 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
                 sb.AppendLine(L.Get("report.aspnetConfig"));
                 foreach (string line in snapshot.Iis.Config.Lines)
                     sb.AppendLine("  - " + line);
+            }
+            // nemesiis-waf 缓解层状态（安装/启用/审计）；停服 OS 未部署时附部署建议。
+            if (snapshot.Waf != null)
+            {
+                sb.AppendLine();
+                sb.AppendLine(L.Get("report.section.waf"));
+                foreach (string line in snapshot.Waf.Lines)
+                    sb.AppendLine("  - " + line);
+                if (!snapshot.Waf.Installed && PatchCatalog.IsOutOfSupport(snapshot.Os.Profile))
+                    sb.AppendLine("  - " + L.Get("waf.recommend"));
             }
             sb.AppendLine();
             sb.AppendLine(L.Get("report.section.framework"));

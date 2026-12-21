@@ -199,7 +199,7 @@ Expected: **0 Warning / 0 Error**. Outputs:
 
 ```bash
 cd src/Tests/bin/Release/net462
-DotNet.NemesIIS.Hot.Fix.Tests.exe                   # 169 unit/logic tests
+DotNet.NemesIIS.Hot.Fix.Tests.exe                   # 174 unit/logic tests
 DotNet.NemesIIS.Hot.Fix.Tests.exe --smoke           # read-only real-machine smoke test (Chinese report)
 DotNet.NemesIIS.Hot.Fix.Tests.exe --smoke --lang=en # read-only real-machine smoke test (English report)
 ```

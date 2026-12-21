@@ -143,3 +143,14 @@ Get-ChildItem C:\inetpub -Recurse -Filter web.config -ErrorAction SilentlyContin
 2. **CVE-2026-145705**（IIS2Bleed，HTTP.sys 处理 HTTP/2/3 多部分范围请求越界读 → 内存泄露 `web.config`/连接串，特定配置可 RCE）：
    - 无独立 KB，随 2026 年 12 月月度累积更新修复（修复基线：17763.9623 / 19044.7940 / 19045.7940 / 20348.6016 / 26100.34029 / 26100.10248 / 26200.10248 / 26300.10248 / 28000.3779；Server 2016 及更早不在受影响清单）。12-10 带外累积包含月更，装其一即达标。
    - 过渡缓解：无法立即打补丁时，将 `HKLM\SYSTEM\CurrentControlSet\Services\Http\Parameters` 下 `EnableHttp2Tls` / `EnableHttp2Cleartext` / `EnableHttp3` 置 0 并重启；监控 `WEB~1.CON` 404 后紧跟同客户端 206 的日志形态。
+
+## 附：nemesiis-waf 缓解层（server 级拦截，本文 web.config 开关的强化选项）
+
+对**无官方补丁的停服 OS**，本文的 web.config 开关只覆盖"能改配置的应用"；[nemesiis-waf](https://github.com/jeo-ch/nemesiis-waf)（原生 C++ IIS 全局模块，MIT，零依赖，~200KB×2）在 HTTP.sys 请求进入 IIS 管道**之前**按原始字节拦截 NemesIIS 利用请求，一次安装全站全应用池生效（IIS 7.0–10.0 / Server 2008–2022，含 32 位池）。本工具会在【缓解层】一节自动检测其安装/启用/拦截状态。
+
+- **安装**（管理员 cmd）：`scripts\install-iis-module.bat`（自动 appcmd 快照备份 + ACL 加固；`strict` 为推荐模式；中文弯引号文件名的下载站用 `observe_quotes`）
+- **验证**：`bin\nemesiis_waf_verify.exe --host 127.0.0.1 --port 80 --domain <站点绑定>`（原始 TCP 直测，勿用浏览器——客户端会先把攻击字节规范化掉）
+- **审计**：`C:\ProgramData\nemesiis-waf\audit.jsonl`（BLOCK/DETECT 逐条 JSONL，20MiB 轮转）+ IIS 日志 `sc-status=403`
+- **紧急旁路**（零停机）：把 `C:\Program Files\nemesiis-waf\nemesiis_waf.ini` 的 `enabled=1` 改为 `enabled=0`，5 秒内热生效，无需 iisreset
+- **回滚**：`uninstall-iis-module.bat --recycle`（干净卸载）/ `--purge`（清场）/ `--restore <快照名>`（还原安装前 applicationHost.config）
+- **边界（务必知晓）**：WAF 是缓解不是补丁——规则只覆盖公开利用形态，可被变体绕过；能装补丁的机器**永远以补丁为准**，WAF 只作纵深防御。

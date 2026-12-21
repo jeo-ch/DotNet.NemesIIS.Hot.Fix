@@ -196,11 +196,14 @@ namespace DotNet.NemesIIS.Hot.Fix.Tests
     public sealed class FakeFileTextReader : IFileTextReader
     {
         public Dictionary<string, string> Files = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        /// <summary>仅存在性（无内容）的路径，如二进制 DLL。</summary>
+        public HashSet<string> ExistsOnly = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         public string ReadAllText(string path)
         {
             string v;
             return Files.TryGetValue(path, out v) ? v : null;
         }
+        public bool FileExists(string path) { return Files.ContainsKey(path) || ExistsOnly.Contains(path); }
     }
 
     // ---- 假签名校验：通过反射替换 FixService 内部的 verifier 不现实，

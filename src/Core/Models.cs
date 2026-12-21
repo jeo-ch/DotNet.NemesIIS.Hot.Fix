@@ -348,6 +348,8 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
         public RebootInfo Reboot { get; set; }
         /// <summary>同月相关 IIS/ASP.NET 漏洞提示（仅在检测到 IIS 时生成）。</summary>
         public List<RelatedAdvisory> RelatedAdvisories { get; set; }
+        /// <summary>nemesiis-waf 缓解层状态（未注入配置读取器时为 null）。</summary>
+        public NemesiisWafInfo Waf { get; set; }
 
         public bool HasVulnerability
         {
