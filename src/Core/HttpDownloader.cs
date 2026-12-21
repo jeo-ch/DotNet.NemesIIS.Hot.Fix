@@ -9,6 +9,13 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
     /// 汇报含总量的进度、支持通过 CancellationToken 取消（N5）、TLS1.2。</summary>
     public sealed class HttpDownloader : IDownloader
     {
+        /// <summary>
+        /// 下载体积上限（字节）：现场实测最大补丁包 ~1.7GB（含月更内容的带外累积），
+        /// 8GB 上限既不误伤任何真实包，又阻断异常/恶意源无限写满磁盘（HA/安全）。
+        /// 声明的 Content-Length 与实际流双重设卡（Content-Length 可能谎报）。
+        /// </summary>
+        public const long MaxDownloadBytes = 8L * 1024 * 1024 * 1024;
+
         public HttpDownloader()
         {
             // 微软更新站点要求 TLS1.2
@@ -45,6 +52,8 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
                 {
                     // 服务器未返回 Content-Length 时为 -1 → 总量未知，Percent 为 null
                     long total = response.ContentLength;
+                    if (total > MaxDownloadBytes)
+                        throw new IOException(L.Get("http.tooLarge") + " (Content-Length " + total + ")");
                     long? totalBytes = total > 0 ? total : (long?)null;
                     byte[] buffer = new byte[81920];
                     long received = 0;
@@ -52,8 +61,10 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
                     while ((read = respStream.Read(buffer, 0, buffer.Length)) > 0)
                     {
                         token.ThrowIfCancellationRequested();
-                        fs.Write(buffer, 0, read);
                         received += read;
+                        if (received > MaxDownloadBytes)
+                            throw new IOException(L.Get("http.tooLarge"));
+                        fs.Write(buffer, 0, read);
                         if (progress != null)
                             progress.Report(new DownloadProgressInfo { BytesReceived = received, TotalBytes = totalBytes });
                     }
@@ -80,6 +91,15 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
     /// <summary>基于 System.Diagnostics.Process 的真实进程执行器。</summary>
     public sealed class SystemProcessRunner : IProcessRunner
     {
+        /// <summary>
+        /// 子进程等待上限（60 分钟）：wusa/NDP 安装器挂起时不能让修复线程永久卡死。
+        /// 超时后【不强杀】——强杀服务栈安装进程可能把组件存储留在中间态，
+        /// 让子进程继续在后台跑，调用方按超时失败提示用户查 CBS 日志确认终态。
+        /// </summary>
+        internal const int ExitTimeoutMs = 60 * 60 * 1000;
+        /// <summary>超时哨兵退出码（不会与真实 wusa/MSI 退出码冲突）。</summary>
+        internal const int ExitTimeoutSentinel = -1002;
+
         public ProcessRunResult Run(string fileName, string arguments, bool verbRunAs)
         {
             var result = new ProcessRunResult();
@@ -115,17 +135,28 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
                         process.ErrorDataReceived += (s, e) => { if (e.Data != null) stderrBuf.AppendLine(e.Data); };
                         process.BeginOutputReadLine();
                         process.BeginErrorReadLine();
-                        process.WaitForExit();
-                        // 第二次 WaitForExit 用于确保异步读取器把缓冲读完（MSDN 推荐模式）
-                        process.WaitForExit();
-                        result.StandardOutput = stdoutBuf.ToString();
-                        result.StandardError = stderrBuf.ToString();
+                        if (process.WaitForExit(ExitTimeoutMs))
+                        {
+                            // 第二次 WaitForExit 用于确保异步读取器把缓冲读完（MSDN 推荐模式）
+                            process.WaitForExit();
+                            result.StandardOutput = stdoutBuf.ToString();
+                            result.StandardError = stderrBuf.ToString();
+                        }
+                        else
+                        {
+                            result.ExitCode = ExitTimeoutSentinel;
+                            result.StandardError = L.Get("proc.exitTimeout");
+                        }
+                    }
+                    else if (!process.WaitForExit(ExitTimeoutMs))
+                    {
+                        result.ExitCode = ExitTimeoutSentinel;
+                        result.StandardError = L.Get("proc.exitTimeout");
                     }
                     else
                     {
-                        process.WaitForExit();
+                        result.ExitCode = process.ExitCode;
                     }
-                    result.ExitCode = process.ExitCode;
                 }
                 catch (System.ComponentModel.Win32Exception ex)
                 {

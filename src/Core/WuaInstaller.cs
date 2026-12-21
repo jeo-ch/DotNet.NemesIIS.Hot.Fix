@@ -52,6 +52,9 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
         /// 优先走 BeginInstall/EndInstall 异步路径：安装期间轮询 IInstallationJob.GetProgress
         /// 汇报百分比；老系统异步调用失败时回退同步 Install()（无进度，结果映射相同）。
         /// </summary>
+        /// <summary>异步安装轮询上限：超限按超时失败处理（安装可能仍在系统侧进行）。</summary>
+        private static readonly TimeSpan MaxInstallWait = TimeSpan.FromMinutes(45);
+
         public InstallResult Install(string kbNumber, IProgress<string> progress)
         {
             var result = new InstallResult();
@@ -98,21 +101,40 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
                 }
                 catch (Exception) { /* 老系统/环境不支持异步路径 → 回退同步安装 */ }
 
+                // HA：异步轮询必须带上限——COM 挂起/job 永不完成时不能让修复线程
+                // 永久卡死（UI 会停在"修复中"且无取消入口）。超限按超时失败处理：
+                // 安装可能仍在系统侧进行，提示查日志确认终态，绝不重复触发安装。
+                bool pollTimedOut = false;
                 if (asyncOk)
                 {
+                    DateTime pollStart = DateTime.UtcNow;
                     while (!Convert.ToBoolean(Get(job, "IsCompleted")))
                     {
+                        if (DateTime.UtcNow - pollStart > MaxInstallWait)
+                        {
+                            pollTimedOut = true;
+                            break;
+                        }
                         ReportInstallProgress(job, progress);
                         System.Threading.Thread.Sleep(500);
                     }
-                    installResult = Invoke(installer, "EndInstall", job);
+                    if (!pollTimedOut)
+                        installResult = Invoke(installer, "EndInstall", job);
                 }
                 else
                 {
                     installResult = Invoke(installer, "Install");
                 }
 
-                MapInstallationResult(installResult, kbNumber, result);
+                if (pollTimedOut)
+                {
+                    result.Success = false;
+                    result.Message = L.Get("wua.pollTimeout");
+                }
+                else
+                {
+                    MapInstallationResult(installResult, kbNumber, result);
+                }
             }
             catch (COMException cex)
             {

@@ -116,6 +116,13 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
                 result.Message = L.Get("install.storeStateBad");
                 return result;
             }
+            if (run.ExitCode == SystemProcessRunner.ExitTimeoutSentinel)
+            {
+                // HA：安装进程超过等待上限仍在运行（未被强杀，避免组件存储中间态）。
+                result.Success = false;
+                result.Message = L.Get("install.procTimeout");
+                return result;
+            }
 
             if (run.ExitCode == 0 || run.ExitCode == 3010 || run.ExitCode == 1641)
             {
