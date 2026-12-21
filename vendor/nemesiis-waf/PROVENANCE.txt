@@ -1,0 +1,22 @@
+nemesiis-waf 供应商固定件（vendor drop）
+========================================
+
+来源仓库: https://github.com/jeo-ch/nemesiis-waf
+来源提交: a733230 ("Add prebuilt MSVC x64/x86 DLLs and raw-TCP verifier (v1.0.0)")
+版本标签: v1.0.0
+引入日期: 2026-12-21
+许可: MIT（见随附 LICENSE；Copyright (c) jeo-ch）
+
+用途: 以嵌入资源形式随 DotNet.NemesIIS.Hot.Fix 单 exe 分发，供无官方补丁的
+停服 OS 机器离线导出 nemesiis-waf 缓解层部署包（半自动线路：工具只负责
+SHA256 校验 + 解包，安装由操作员在提权 cmd 中执行 install-iis-module.bat）。
+
+固定策略:
+- 本目录文件一经引入不得原地修改；升级 = 从上游仓库取新提交、整体替换本目录、
+  同步更新 src/Core/WafPackageExporter.cs 中固化的 SHA256 清单与版本号。
+- SHA256 清单（与上游 bin/SHA256SUMS.txt 及本目录实测一致）:
+  2747f97d5fbea3bf061b984c0a7f308df8cb9ac177b9cba0345a73c55084efc2  bin/nemesiis_waf_x64.dll
+  749f4ecd7e39338e275758fdfa80f79396b632365f72118121c484044c2ea632  bin/nemesiis_waf_x86.dll
+  f7d69bb45321458081cbc792e2d1d597e7b563feb21f70d898fccdab5520da3f  bin/nemesiis_waf_verify.exe
+  a38e2680037d9014bf8feddecb41f44b441d7eeaf6c42b9c519c6461a3fce157  scripts/install-iis-module.bat
+  49e454922b5efcfa3907ef1e0be5a522be54e54283f749dd2fbfe846b16293e3  scripts/uninstall-iis-module.bat

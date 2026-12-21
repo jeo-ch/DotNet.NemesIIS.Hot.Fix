@@ -895,6 +895,11 @@ namespace DotNet.NemesIIS.Hot.Fix.UI
                     using (var guide = new MitigationGuideForm())
                         guide.ShowDialog(this);
                 }
+                // 半自动线路：导出 nemesiis-waf 部署包（只校验+解包，绝不自动执行）。
+                DialogResult exportPkg = MessageBox.Show(L.Get("msg.wafExportAsk"), L.Get("dlg.wafExport"),
+                    MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+                if (exportPkg == DialogResult.Yes)
+                    ExportWafPackage();
                 return;
             }
 
@@ -969,6 +974,61 @@ namespace DotNet.NemesIIS.Hot.Fix.UI
                 }
             };
             bw.RunWorkerAsync();
+        }
+
+        /// <summary>
+        /// 导出 nemesiis-waf 部署包到桌面（半自动线路）：
+        /// 从内嵌资源读取 vendor 固定件 → WafPackageExporter 逐文件 SHA256 校验后落盘
+        /// → 写部署说明 → 打开资源管理器。全程不执行任何解包产物；安装由操作员
+        /// 在提权 cmd 中运行 scripts\install-iis-module.bat（说明文件已写明步骤）。
+        /// </summary>
+        private void ExportWafPackage()
+        {
+            try
+            {
+                string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+                string target = Path.Combine(desktop, "nemesiis-waf-" + WafManifest.Version);
+                if (Directory.Exists(target))
+                    target = target + "-" + DateTime.Now.ToString("yyyyMMddHHmmss");
+
+                var resources = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+                foreach (WafManifestEntry e in WafManifest.Entries)
+                {
+                    string resName = "DotNet.NemesIIS.Hot.Fix.UI.Waf." + Path.GetFileName(e.RelativePath);
+                    using (var s = typeof(MainForm).Assembly.GetManifestResourceStream(resName))
+                    {
+                        if (s == null)
+                        {
+                            AppendLog(L.Format("waf.export.missing", e.RelativePath), LogLevel.Error);
+                            return;
+                        }
+                        using (var ms = new MemoryStream())
+                        {
+                            s.CopyTo(ms);
+                            resources[e.RelativePath.Replace('\\', '/')] = ms.ToArray();
+                        }
+                    }
+                }
+
+                var r = WafPackageExporter.Export(resources, target, false);
+                foreach (string line in r.Lines)
+                    AppendLog(line, r.Success ? LogLevel.Info : LogLevel.Error);
+                if (!r.Success) return;
+
+                // 部署说明（按当前语言）随包落盘，离线可查。
+                string readmeName = L.Language == AppLanguage.English ? "README-en.txt" : "部署说明.txt";
+                File.WriteAllText(Path.Combine(target, readmeName),
+                    L.Format("waf.readme", WafManifest.Version, WafManifest.SourceRepo,
+                        WafManifest.SourceCommit, target));
+
+                AppendLog(L.Format("msg.wafExported", target), LogLevel.Success);
+                try { System.Diagnostics.Process.Start(target); }
+                catch (Exception) { /* 打开资源管理器失败不影响导出结果 */ }
+            }
+            catch (Exception ex)
+            {
+                AppendLog(L.Get("msg.wafExportFail") + ex.Message, LogLevel.Error);
+            }
         }
 
         private void FixWorker(PatchPlan plan, string source, int mode, BackgroundWorker bw)

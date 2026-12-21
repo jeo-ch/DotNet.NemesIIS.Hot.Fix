@@ -1267,6 +1267,73 @@ namespace DotNet.NemesIIS.Hot.Fix.Tests
                 True(report.Contains(L.Get("report.section.waf")));
                 True(report.Contains(L.Get("waf.notInstalled")));
             });
+            Run("【WAF 导出】合成清单 happy path：全量落盘 + 出处记录", () =>
+            {
+                byte[] a = System.Text.Encoding.UTF8.GetBytes("hello waf");
+                byte[] b = System.Text.Encoding.UTF8.GetBytes("second file");
+                var manifest = new[]
+                {
+                    new WafManifestEntry { RelativePath = @"bin\a.dll", Sha256 = WafPackageExporter.ComputeSha256(a), Size = a.Length },
+                    new WafManifestEntry { RelativePath = @"scripts\b.bat", Sha256 = WafPackageExporter.ComputeSha256(b), Size = b.Length },
+                };
+                var resources = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+                {
+                    { "bin/a.dll", a }, { "scripts/b.bat", b },
+                };
+                string target = Path.Combine(Path.GetTempPath(), "waf-export-ok-" + Guid.NewGuid().ToString("N"));
+                var r = WafPackageExporter.Export(resources, target, false, manifest);
+                True(r.Success);
+                True(File.Exists(Path.Combine(target, @"bin\a.dll")));
+                True(File.Exists(Path.Combine(target, @"scripts\b.bat")));
+                string prov = File.ReadAllText(Path.Combine(target, "PROVENANCE.txt"));
+                True(prov.Contains(WafManifest.Version));
+                True(prov.Contains(manifest[0].Sha256));
+                Directory.Delete(target, true);
+            });
+            Run("【WAF 导出】篡改一字节→两阶段拒绝且不留半套包", () =>
+            {
+                byte[] a = System.Text.Encoding.UTF8.GetBytes("hello waf");
+                byte[] tampered = System.Text.Encoding.UTF8.GetBytes("hello waf!"); // hash 不同
+                var manifest = new[]
+                {
+                    new WafManifestEntry { RelativePath = @"bin\a.dll", Sha256 = WafPackageExporter.ComputeSha256(a), Size = a.Length },
+                    new WafManifestEntry { RelativePath = @"bin\b.dll", Sha256 = WafPackageExporter.ComputeSha256(a), Size = a.Length },
+                };
+                var resources = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+                {
+                    { "bin/a.dll", a }, { "bin/b.dll", tampered },
+                };
+                string target = Path.Combine(Path.GetTempPath(), "waf-export-bad-" + Guid.NewGuid().ToString("N"));
+                var r = WafPackageExporter.Export(resources, target, false, manifest);
+                False(r.Success);
+                True(string.Join("|", r.Lines.ToArray()).Contains("b.dll"));
+                // 两阶段：校验失败发生在落盘前 → 目标目录不应被创建（第一条合法文件也不写）
+                False(Directory.Exists(target));
+            });
+            Run("【WAF 导出】资源缺失 / 目录已存在 / 路径穿越条目均拒绝", () =>
+            {
+                byte[] a = System.Text.Encoding.UTF8.GetBytes("x");
+                var ok = new[] { new WafManifestEntry { RelativePath = @"a.dll", Sha256 = WafPackageExporter.ComputeSha256(a), Size = a.Length } };
+                var resources = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase) { { "a.dll", a } };
+
+                // 资源缺失
+                string t1 = Path.Combine(Path.GetTempPath(), "waf-miss-" + Guid.NewGuid().ToString("N"));
+                var missManifest = new[] { new WafManifestEntry { RelativePath = @"zz.dll", Sha256 = "00", Size = 1 } };
+                False(WafPackageExporter.Export(resources, t1, false, missManifest).Success);
+                False(Directory.Exists(t1));
+
+                // 目录已存在且不覆盖
+                string t2 = Path.Combine(Path.GetTempPath(), "waf-exists-" + Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(t2);
+                False(WafPackageExporter.Export(resources, t2, false, ok).Success);
+                // overwrite=true 时成功
+                True(WafPackageExporter.Export(resources, t2, true, ok).Success);
+                Directory.Delete(t2, true);
+
+                // 路径穿越条目（防御性：清单是常量，导出器仍拒绝）
+                var evil = new[] { new WafManifestEntry { RelativePath = @"..\evil.dll", Sha256 = "00", Size = 1 } };
+                False(WafPackageExporter.Export(resources, Path.Combine(Path.GetTempPath(), "waf-evil"), false, evil).Success);
+            });
             Run("端到端：配置姿态进入报告（IIS 节）", () =>
             {
                 var reader = new FakeFileTextReader();

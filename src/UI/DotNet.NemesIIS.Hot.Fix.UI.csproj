@@ -26,5 +26,12 @@
     <EmbeddedResource Include="AppIcon.ico" LogicalName="DotNet.NemesIIS.Hot.Fix.UI.AppIcon.ico" />
     <EmbeddedResource Include="..\..\docs\web-config-mitigation.zh-CN.md" LogicalName="DotNet.NemesIIS.Hot.Fix.UI.MitigationGuide.zh-CN.md" />
     <EmbeddedResource Include="..\..\docs\web-config-mitigation.md" LogicalName="DotNet.NemesIIS.Hot.Fix.UI.MitigationGuide.en.md" />
+    <!-- nemesiis-waf 部署包（vendor 固定件，SHA256 清单固化在 WafManifest；
+         半自动线路：工具只校验+解包，安装由操作员提权执行） -->
+    <EmbeddedResource Include="..\..\vendor\nemesiis-waf\bin\nemesiis_waf_x64.dll" LogicalName="DotNet.NemesIIS.Hot.Fix.UI.Waf.nemesiis_waf_x64.dll" />
+    <EmbeddedResource Include="..\..\vendor\nemesiis-waf\bin\nemesiis_waf_x86.dll" LogicalName="DotNet.NemesIIS.Hot.Fix.UI.Waf.nemesiis_waf_x86.dll" />
+    <EmbeddedResource Include="..\..\vendor\nemesiis-waf\bin\nemesiis_waf_verify.exe" LogicalName="DotNet.NemesIIS.Hot.Fix.UI.Waf.nemesiis_waf_verify.exe" />
+    <EmbeddedResource Include="..\..\vendor\nemesiis-waf\scripts\install-iis-module.bat" LogicalName="DotNet.NemesIIS.Hot.Fix.UI.Waf.install-iis-module.bat" />
+    <EmbeddedResource Include="..\..\vendor\nemesiis-waf\scripts\uninstall-iis-module.bat" LogicalName="DotNet.NemesIIS.Hot.Fix.UI.Waf.uninstall-iis-module.bat" />
   </ItemGroup>
 </Project>
