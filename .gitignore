@@ -28,3 +28,8 @@ net/
 Thumbs.db
 Desktop.ini
 .DS_Store
+
+# nemesiis-waf vendor 固定件：必须随仓库分发（嵌入交付 exe）。
+# 注意 **/bin/ 会静默忽略该目录，需先豁免目录本身再豁免内容。
+!vendor/nemesiis-waf/bin/
+!vendor/nemesiis-waf/bin/**
