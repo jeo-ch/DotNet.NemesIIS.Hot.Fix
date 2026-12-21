@@ -1399,11 +1399,16 @@ namespace DotNet.NemesIIS.Hot.Fix.Tests
                 // Server 2025（同 26100 段）→ 26100.34029
                 Equal(RelatedAdvisories.Iis2BleedStatus.Covered,
                     RelatedAdvisories.EvaluateIis2Bleed(OsProfile.Win11_24H2_25H2_Server2025, true, 26100, 34034));
-                // Server 2016 不在受影响清单；23H2/Unknown 不下结论
+                // Server 2016 不在受影响清单；停服 Win11/旧版同样不在清单（无 HTTP/2/3 载体或未被列入）；
+                // 真正画像未知（Unknown）才不下结论
                 Equal(RelatedAdvisories.Iis2BleedStatus.NotAffected,
                     RelatedAdvisories.EvaluateIis2Bleed(OsProfile.Win10_1607_Server2016, true, 14393, 9782));
-                Equal(RelatedAdvisories.Iis2BleedStatus.Unknown,
+                Equal(RelatedAdvisories.Iis2BleedStatus.NotAffected,
                     RelatedAdvisories.EvaluateIis2Bleed(OsProfile.Win11_23H2, false, 22631, 4000));
+                Equal(RelatedAdvisories.Iis2BleedStatus.NotAffected,
+                    RelatedAdvisories.EvaluateIis2Bleed(OsProfile.LegacyUnsupported, false, 9200, 0));
+                Equal(RelatedAdvisories.Iis2BleedStatus.Unknown,
+                    RelatedAdvisories.EvaluateIis2Bleed(OsProfile.Unknown, false, 0, 0));
                 Equal(RelatedAdvisories.Iis2BleedStatus.Unknown,
                     RelatedAdvisories.EvaluateIis2Bleed(OsProfile.Win10_1809_Server2019, true, 0, 0));
             });
@@ -1638,7 +1643,7 @@ namespace DotNet.NemesIIS.Hot.Fix.Tests
                     "os.conservative26H2", "os.dv24H2", "os.dv23H2", "os.dv26H1", "os.dv26H2",
                     "os.server.ge26100", "os.server.unknown", "os.modernFallback",
                     "report.unknownBranches", "report.vulnerable", "report.safe",
-                    "install.already", "install.uacCancel", "install.fail",
+                    "install.alreadyInstalled", "install.uacCancel", "install.fail",
                     "fw.vulnerable", "fw.safe", "fw.fileReadFail",
                     "progress.wuaSearch", "wua.found", "wua.foundTail"
                 };

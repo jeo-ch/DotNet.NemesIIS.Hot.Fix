@@ -165,9 +165,6 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
                 case OsProfile.Win10_22H2:
                     kb = (branch == FrameworkBranch.Net481) ? "5137285" : "5137288";
                     break;
-                case OsProfile.Win11_21H2:
-                case OsProfile.Win11_22H2:
-                case OsProfile.Win11_23H2:
                 case OsProfile.Win11_24H2_25H2_Server2025:
                     kb = "5137282";
                     break;

@@ -224,8 +224,17 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
             {
                 switch (profile)
                 {
-                    case OsProfile.Win10_1607_Server2016: return Iis2BleedStatus.NotAffected;
-                    default: return Iis2BleedStatus.Unknown;
+                    // 不在官方受影响清单：更早的 OS（≤1607 与停服旧版）无 HTTP/2/3 载体形态
+                    // （IIS 8.5 及更早仅 HTTP/1.1）；停服的 Win11 21H2/22H2/23H2 官方亦未列入。
+                    // 注意口径：这是"不在清单/无载体形态"，不是"保证安全"。
+                    case OsProfile.Win10_1607_Server2016:
+                    case OsProfile.Win11_21H2:
+                    case OsProfile.Win11_22H2:
+                    case OsProfile.Win11_23H2:
+                    case OsProfile.LegacyUnsupported:
+                        return Iis2BleedStatus.NotAffected;
+                    default:
+                        return Iis2BleedStatus.Unknown;
                 }
             }
             if (osBuild <= 0) return Iis2BleedStatus.Unknown;
