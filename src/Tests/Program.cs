@@ -1015,6 +1015,37 @@ namespace DotNet.NemesIIS.Hot.Fix.Tests
                 True(report.Contains(expectDetail));
                 True(report.Contains("someagent.dll"));
             });
+            Run("【PFR 关联性】条目全为 .NET 无关路径→报告输出直接证据提示", () =>
+            {
+                // 现场案例：spooler V4 驱动目录条目（WIN-BC4AB07NBOV，与 .NET 无关）
+                var r = new FakeRebootSignalReader();
+                r.KeyValues.Add(SessionManagerKey + "|PendingFileRenameOperations");
+                DateTime boot = new DateTime(2026, 12, 11, 7, 30, 0, DateTimeKind.Utc);
+                r.KeyLastWrites[SessionManagerKey] = boot.AddDays(4);
+                r.MultiStrings[SessionManagerKey + "|PendingFileRenameOperations"] = new[]
+                {
+                    @"\??\C:\Windows\system32\spool\V4Dirs\1CAB2277\69b8a4a.BUD",
+                    @"\??\C:\Windows\system32\spool\V4Dirs\1CAB2277\pdc.xml",
+                };
+                var snap = new ScanService(Win10_22H2Reg(), NetFx48Reg(), Files48("4.8.4813.0"),
+                    new FakeIisInspector(), _win, r, null, null, null, null, () => boot).Scan();
+                Equal(false, snap.Reboot.PfrTouchesNet);
+                string report = ReportGenerator.Generate(snap);
+                True(report.Contains(L.Get("reboot.pfrNonNetNote")));
+
+                // 对照：条目涉及 .NET 路径 → 不输出该提示
+                var r2 = new FakeRebootSignalReader();
+                r2.KeyValues.Add(SessionManagerKey + "|PendingFileRenameOperations");
+                r2.KeyLastWrites[SessionManagerKey] = boot.AddDays(4);
+                r2.MultiStrings[SessionManagerKey + "|PendingFileRenameOperations"] = new[]
+                {
+                    @"\??\C:\Windows\Microsoft.NET\Framework64\v4.0.30319\System.Web.dll",
+                };
+                var snap2 = new ScanService(Win10_22H2Reg(), NetFx48Reg(), Files48("4.8.4813.0"),
+                    new FakeIisInspector(), _win, r2, null, null, null, null, () => boot).Scan();
+                Equal(true, snap2.Reboot.PfrTouchesNet);
+                False(ReportGenerator.Generate(snap2).Contains(L.Get("reboot.pfrNonNetNote")));
+            });
             Run("【权威优先】CBS 命中 + PFR 残留→仍判待重启", () =>
             {
                 var r = new FakeRebootSignalReader();

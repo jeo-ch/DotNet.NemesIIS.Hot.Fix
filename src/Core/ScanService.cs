@@ -216,6 +216,9 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
                         sb.AppendLine(L.Format("report.reboot.pfrEntries",
                             string.Join(" | ", snapshot.Reboot.PfrEntries.ToArray())));
                 }
+                // 关联性结论：条目全与 .NET 路径无关 → "与本 CVE 补丁无关"的直接证据提示。
+                if (snapshot.Reboot.PfrPresent && snapshot.Reboot.PfrTouchesNet == false)
+                    sb.AppendLine("  " + L.Get("reboot.pfrNonNetNote"));
             }
             sb.AppendLine();
             sb.AppendLine(L.Get("report.section.iis"));

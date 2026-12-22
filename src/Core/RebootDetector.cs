@@ -78,6 +78,23 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
                     catch (Exception) { }
                     info.PfrKeyLastWriteUtc = keyWrite;
                     info.BootTimeUtc = boot;
+                    // 条目与 .NET 路径的关联性（有样本时才有结论）：全部条目都不涉及
+                    // .NET 组件路径 → "与本 CVE 补丁替换无关"的直接证据，报告输出提示。
+                    // 口径不变：仍保守计入待重启（PFR 语义是"有重命名待完成"），
+                    // 修复生效与否永远以文件版本基线为准。
+                    if (info.PfrEntries.Count > 0)
+                    {
+                        bool touchesNet = false;
+                        foreach (string entry in info.PfrEntries)
+                        {
+                            if (entry == null) continue;
+                            if (entry.IndexOf("microsoft.net", StringComparison.OrdinalIgnoreCase) >= 0
+                                || entry.IndexOf(@"v2.0.50727", StringComparison.OrdinalIgnoreCase) >= 0
+                                || entry.IndexOf(@"v4.0.30319", StringComparison.OrdinalIgnoreCase) >= 0)
+                            { touchesNet = true; break; }
+                        }
+                        info.PfrTouchesNet = touchesNet;
+                    }
                     info.PfrStale = keyWrite.HasValue && boot.HasValue &&
                         RebootPendingPolicy.IsStaleRename(keyWrite.Value, boot.Value);
                     if (!info.PfrStale)

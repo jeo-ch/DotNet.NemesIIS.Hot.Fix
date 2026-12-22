@@ -319,6 +319,8 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
         public DateTime? BootTimeUtc { get; set; }
         /// <summary>PFR 判定原因（无 PFR 时为 null）：stale / writtenAfterBoot / probeUnavailable。</summary>
         public string PfrReason { get; set; }
+        /// <summary>PFR 条目是否涉及 .NET 组件路径（有样本时才有结论；null = 无样本/未判定）。</summary>
+        public bool? PfrTouchesNet { get; set; }
         /// <summary>PFR 条目样本（最多前 5 条；读取失败为空表）。</summary>
         public List<string> PfrEntries { get; set; }
 
