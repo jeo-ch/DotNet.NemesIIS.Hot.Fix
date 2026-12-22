@@ -537,6 +537,8 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
             Add("dlg.wafExport", "导出 WAF 部署包", "Export WAF deployment package");
             Add("msg.wafExported", "WAF 部署包已导出并通过 SHA256 校验: {0}（部署步骤见包内 部署说明.txt 与缓解指南附录）", "WAF deployment package exported and SHA256-verified: {0} (see the README-en.txt in the package and the mitigation guide appendix for the steps)");
             Add("msg.wafExportFail", "WAF 部署包导出失败: ", "WAF deployment package export failed: ");
+            Add("msg.wafInstalledSkipExport", "nemesiis-waf 缓解层已部署，无需重复导出部署包（安装/启用状态见复验报告【缓解层】节）。", "nemesiis-waf mitigation layer is already deployed - no need to export the package again (install/enable status: see the [Mitigation layer] section of the re-verification report).");
+            Add("msg.wafInstalledBypassed", "nemesiis-waf 缓解层已部署但处于紧急旁路（ini enabled=0）：确认风险解除后把 enabled 改回 1 即可生效（5 秒热载），无需重新部署。", "nemesiis-waf mitigation layer is deployed but in emergency bypass (ini enabled=0): once the risk is resolved, set enabled back to 1 (hot-reloaded within 5s) - no redeployment needed.");
             Add("waf.export.noTarget", "导出目标目录为空。", "The export target directory is empty.");
             Add("waf.export.badEntry", "清单条目非法（疑似路径穿越）: {0}", "Invalid manifest entry (suspected path traversal): {0}");
             Add("waf.export.missing", "内嵌资源缺失: {0}", "Embedded resource missing: {0}");

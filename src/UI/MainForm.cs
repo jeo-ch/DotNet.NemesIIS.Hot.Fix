@@ -896,10 +896,22 @@ namespace DotNet.NemesIIS.Hot.Fix.UI
                         guide.ShowDialog(this);
                 }
                 // 半自动线路：导出 nemesiis-waf 部署包（只校验+解包，绝不自动执行）。
-                DialogResult exportPkg = MessageBox.Show(L.Get("msg.wafExportAsk"), L.Get("dlg.wafExport"),
-                    MessageBoxButtons.YesNo, MessageBoxIcon.Question);
-                if (exportPkg == DialogResult.Yes)
-                    ExportWafPackage();
+                // 已部署则不再询问——对已装机器重复弹导出只会造成"是不是没装上"的困惑；
+                // 状态以复验报告【缓解层】节为准。
+                NemesiisWafInfo wafInfo = _snapshot != null ? _snapshot.Waf : null;
+                if (wafInfo != null && wafInfo.Installed)
+                {
+                    AppendLog(wafInfo.Enabled == false
+                        ? L.Get("msg.wafInstalledBypassed")
+                        : L.Get("msg.wafInstalledSkipExport"), LogLevel.Info);
+                }
+                else
+                {
+                    DialogResult exportPkg = MessageBox.Show(L.Get("msg.wafExportAsk"), L.Get("dlg.wafExport"),
+                        MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+                    if (exportPkg == DialogResult.Yes)
+                        ExportWafPackage();
+                }
                 return;
             }
 

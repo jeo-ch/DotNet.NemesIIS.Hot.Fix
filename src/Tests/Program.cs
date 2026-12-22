@@ -1314,6 +1314,24 @@ namespace DotNet.NemesIIS.Hot.Fix.Tests
                 Equal("2026-12-20T03:30:00.000Z", info.LastBlockAt);
                 True(info.Lines[1].Contains(L.Format("waf.audit", 2, 1, "2026-12-20T03:30:00.000Z")));
             });
+            Run("【WAF】安装根多候选：注入根命中即判已部署（32 位进程/非常规安装兜底）", () =>
+            {
+                var reader = new FakeFileTextReader();
+                // 键用 Path.Combine 构造，与检查器内部一致（跨平台分隔符）
+                string wafDir = Path.Combine("C:\\pf86", "nemesiis-waf");
+                reader.ExistsOnly.Add(Path.Combine(wafDir, "nemesiis_waf_x86.dll"));
+                reader.Files[Path.Combine(wafDir, "nemesiis_waf.ini")] = "enabled=1\nnemesiis_mode=strict\n";
+                // 主候选（C:\PF）为空，额外候选命中 → 仍判已部署
+                var info = new NemesiisWafInspector(reader, _win, "C:\\PF", "C:\\PD",
+                    new[] { @"C:\pf86" }).Inspect();
+                True(info.Installed);
+                Equal(true, info.Enabled);
+                Equal("strict", info.Mode);
+                // 全候选落空 → 未部署
+                var none = new NemesiisWafInspector(new FakeFileTextReader(), _win, "C:\\PF", "C:\\PD",
+                    new[] { @"C:\pf-other" }).Inspect();
+                False(none.Installed);
+            });
             Run("【WAF】端到端：缓解层状态进入报告", () =>
             {
                 var reader = new FakeFileTextReader();

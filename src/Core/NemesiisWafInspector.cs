@@ -69,9 +69,12 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
         private readonly string _windowsDir;
         private readonly string _programFilesDir;
         private readonly string _programDataDir;
+        /// <summary>额外的安装根候选（测试注入用；生产为 null）。</summary>
+        private readonly string[] _extraCandidateRoots;
 
         public NemesiisWafInspector(IFileTextReader reader, string windowsDir,
-            string programFilesDir = null, string programDataDir = null)
+            string programFilesDir = null, string programDataDir = null,
+            string[] extraCandidateRoots = null)
         {
             if (reader == null) throw new ArgumentNullException("reader");
             _reader = reader;
@@ -84,17 +87,60 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
             _programDataDir = string.IsNullOrEmpty(programDataDir)
                 ? Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData)
                 : programDataDir;
+            _extraCandidateRoots = extraCandidateRoots;
+        }
+
+        /// <summary>
+        /// 安装根候选（按序取第一个含 WAF 的）：注入值 → 真实 Program Files（ProgramW6432，
+        /// 32 位进程在 64 位系统上 GetFolderPath(ProgramFiles) 会错指到 x86 目录，此环境变量
+        /// 始终指向真实 Program Files）→ Program Files (x86)（32 位系统/自定义安装兜底）。
+        /// </summary>
+        private IEnumerable<string> CandidateInstallRoots()
+        {
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            string[] candidates = new string[]
+            {
+                _programFilesDir,
+                Environment.GetEnvironmentVariable("ProgramW6432"),
+                Environment.GetEnvironmentVariable("ProgramFiles(x86)"),
+            };
+            if (_extraCandidateRoots != null)
+                foreach (string extra in _extraCandidateRoots)
+                    candidates = Concat(candidates, extra);
+            foreach (string root in candidates)
+            {
+                if (string.IsNullOrEmpty(root) || !seen.Add(root)) continue;
+                yield return root;
+            }
+        }
+
+        private static string[] Concat(string[] a, string b)
+        {
+            var r = new string[a.Length + 1];
+            Array.Copy(a, r, a.Length);
+            r[a.Length] = b;
+            return r;
         }
 
         public NemesiisWafInfo Inspect()
         {
             var info = new NemesiisWafInfo();
-            string dir = Path.Combine(_programFilesDir ?? string.Empty, InstallDirName);
-            bool x64 = _reader.FileExists(Path.Combine(dir, "nemesiis_waf_x64.dll"));
-            bool x86 = _reader.FileExists(Path.Combine(dir, "nemesiis_waf_x86.dll"));
-            info.Installed = x64 || x86;
+            // 多候选根探测：任一候选下存在任一 DLL 即视为已部署（安装器固定装到
+            // C:\Program Files\nemesiis-waf，候选机制只为兜住进程位宽/非常规安装）。
+            string dir = null;
+            foreach (string root in CandidateInstallRoots())
+            {
+                string candidate = Path.Combine(root, InstallDirName);
+                if (_reader.FileExists(Path.Combine(candidate, "nemesiis_waf_x64.dll")) ||
+                    _reader.FileExists(Path.Combine(candidate, "nemesiis_waf_x86.dll")))
+                {
+                    dir = candidate;
+                    break;
+                }
+            }
+            info.Installed = dir != null;
 
-            string ini = _reader.ReadAllText(Path.Combine(dir, "nemesiis_waf.ini"));
+            string ini = dir != null ? _reader.ReadAllText(Path.Combine(dir, "nemesiis_waf.ini")) : null;
             if (ini != null)
             {
                 Match en = EnabledRegex.Match(ini);
