@@ -1282,7 +1282,7 @@ namespace DotNet.NemesIIS.Hot.Fix.Tests
                 True(info.Installed);
                 Equal(true, info.Enabled);
                 Equal("strict", info.Mode);
-                True(info.Registered);
+                True(info.Registered == true);
                 Equal(1, info.Lines.Count);
                 True(info.Lines[0].Contains(L.Format("waf.installedEnabled", "strict", L.Get("text.yes"))));
             });
@@ -1295,8 +1295,33 @@ namespace DotNet.NemesIIS.Hot.Fix.Tests
                 var info = new NemesiisWafInspector(reader, _win, "C:\\PF", "C:\\PD").Inspect();
                 True(info.Installed);
                 Equal(false, info.Enabled);
-                False(info.Registered);
+                False(info.Registered == true);
                 Equal(L.Get("waf.bypassed"), info.Lines[0]);
+            });
+            Run("【WAF】已部署但未注册→无防护警示；配置不可读→注册状态标未知", () =>
+            {
+                // 现场案例（WIN-E58SGBDQ5DB）：DLL/ini 就位但 appcmd 注册未落地
+                var reader = new FakeFileTextReader();
+                string dir = Path.Combine("C:\\PF", "nemesiis-waf");
+                reader.ExistsOnly.Add(Path.Combine(dir, "nemesiis_waf_x64.dll"));
+                reader.Files[Path.Combine(dir, "nemesiis_waf.ini")] = "enabled=1\nnemesiis_mode=strict\n";
+                // applicationHost.config 可读但不含 WAF 注册
+                reader.Files[Path.Combine(_win, "System32", "inetsrv", "config", "applicationHost.config")] =
+                    "<configuration><system.applicationHost><applicationPools><add name=\"P\" /></applicationPools></system.applicationHost></configuration>";
+                var info = new NemesiisWafInspector(reader, _win, "C:\\PF", "C:\\PD").Inspect();
+                True(info.Installed);
+                False(info.Registered == true);
+                string joined = string.Join("|", info.Lines.ToArray());
+                True(joined.Contains(L.Get("waf.notRegistered")));
+
+                // applicationHost.config 不可读 → 注册状态"未知"，不得误报"否"
+                var reader2 = new FakeFileTextReader();
+                reader2.ExistsOnly.Add(Path.Combine(dir, "nemesiis_waf_x64.dll"));
+                reader2.Files[Path.Combine(dir, "nemesiis_waf.ini")] = "enabled=1\n";
+                var info2 = new NemesiisWafInspector(reader2, _win, "C:\\PF", "C:\\PD").Inspect();
+                IsNull(info2.Registered);
+                True(string.Join("|", info2.Lines.ToArray()).Contains(L.Get("waf.regUnknown")));
+                False(string.Join("|", info2.Lines.ToArray()).Contains(L.Get("waf.notRegistered")));
             });
             Run("【WAF】审计日志计数与最近拦截时间", () =>
             {

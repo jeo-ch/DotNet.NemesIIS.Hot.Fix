@@ -18,8 +18,9 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
     {
         /// <summary>安装目录是否存在任一 DLL（x64/x86）。</summary>
         public bool Installed { get; set; }
-        /// <summary>applicationHost.config 可读时：全局模块 + 站点注册是否齐全。</summary>
-        public bool Registered { get; set; }
+        /// <summary>applicationHost.config 可读时的全局模块+站点注册状态；
+        /// 配置不可读（无权限等）为 null——"未知"不等于"未注册"，报告分别措辞。</summary>
+        public bool? Registered { get; set; }
         /// <summary>ini 可读时的 enabled 值；不可读为 null。</summary>
         public bool? Enabled { get; set; }
         /// <summary>ini 的 nemesiis_mode（strict / observe_quotes / off）；不可读为 null。</summary>
@@ -200,8 +201,14 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
             else
             {
                 string mode = info.Mode ?? L.Get("waf.modeUnknown");
-                info.Lines.Add(L.Format("waf.installedEnabled", mode,
-                    info.Registered ? L.Get("text.yes") : L.Get("text.no")));
+                string regText = info.Registered == true ? L.Get("text.yes")
+                    : info.Registered == false ? L.Get("text.no")
+                    : L.Get("waf.regUnknown");
+                info.Lines.Add(L.Format("waf.installedEnabled", mode, regText));
+                // 已部署但未注册 = 模块未加载进 w3wp = 当前无防护（现场真实案例：
+                // 旧版 LF 行尾安装脚本在 2008 R2 上执行不完整，DLL 就位而注册段未跑）。
+                if (info.Registered == false)
+                    info.Lines.Add(L.Get("waf.notRegistered"));
             }
             if (info.BlockCount > 0 || info.DetectCount > 0 || info.LastBlockAt != null)
             {
