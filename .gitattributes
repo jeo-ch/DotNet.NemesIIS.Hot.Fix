@@ -1,0 +1,6 @@
+# vendor 固定件中的批处理：工作区统一 CRLF。
+# 原因：① 老 cmd.exe（尤其 2008 R2）对 LF-only 批处理的 goto/label 解析有已知缺陷；
+#       ② 避免 checkout 策略（autocrlf）造成行尾形变。
+# 导出器（WafPackageExporter）对 LF/CRLF 两种形均按 LF 规范形校验通过，
+# 且导出 .bat 一律写为 CRLF——本属性是开发期一致性保障，非校验必需。
+vendor/nemesiis-waf/scripts/*.bat text eol=crlf

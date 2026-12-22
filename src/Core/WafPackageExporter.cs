@@ -97,6 +97,9 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
             }
 
             // 阶段 1：全量校验（内存中完成，不落盘）。
+            // 文本脚本（.bat）按 LF 规范形比对：清单哈希/大小以仓库 LF 规范形为准，
+            // 因此 LF 与 CRLF 两种 checkout 形都能通过校验（内容篡改仍然拦截）——
+            // 行尾形变来自 checkout/打包策略差异，不是完整性问题。二进制（DLL/EXE）逐字节比对。
             var verified = new List<KeyValuePair<WafManifestEntry, byte[]>>();
             foreach (WafManifestEntry e in entries)
             {
@@ -107,20 +110,21 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
                     result.Lines.Add(L.Format("waf.export.missing", e.RelativePath));
                     return result;
                 }
-                if (data.Length != e.Size)
+                byte[] canonical = IsTextScript(e) ? NormalizeToLf(data) : data;
+                if (canonical.Length != e.Size)
                 {
                     result.Success = false;
-                    result.Lines.Add(L.Format("waf.export.sizeMismatch", e.RelativePath, data.Length, e.Size));
+                    result.Lines.Add(L.Format("waf.export.sizeMismatch", e.RelativePath, canonical.Length, e.Size));
                     return result;
                 }
-                string actual = ComputeSha256(data);
+                string actual = ComputeSha256(canonical);
                 if (!string.Equals(actual, e.Sha256, StringComparison.OrdinalIgnoreCase))
                 {
                     result.Success = false;
                     result.Lines.Add(L.Format("waf.export.hashMismatch", e.RelativePath, actual));
                     return result;
                 }
-                verified.Add(new KeyValuePair<WafManifestEntry, byte[]>(e, data));
+                verified.Add(new KeyValuePair<WafManifestEntry, byte[]>(e, canonical));
             }
 
             // 阶段 2：全部通过后才落盘。
@@ -141,7 +145,10 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
                     string path = Path.Combine(targetDir, kv.Key.RelativePath);
                     string dir = Path.GetDirectoryName(path);
                     if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
-                    File.WriteAllBytes(path, kv.Value);
+                    // .bat 导出统一 CRLF：老 cmd.exe（尤其 2008 R2）对 LF-only 批处理的
+                    // goto/label 解析有已知缺陷；规范形为 LF，写出前转回 CRLF。
+                    byte[] outBytes = IsTextScript(kv.Key) ? ToCrlf(kv.Value) : kv.Value;
+                    File.WriteAllBytes(path, outBytes);
                     result.Lines.Add(kv.Key.RelativePath);
                 }
                 // 出处与校验记录随包落盘（现场可离线核对）。
@@ -175,6 +182,46 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
         {
             return resources.TryGetValue(relativePath.Replace('\\', '/'), out data)
                 || resources.TryGetValue(relativePath, out data);
+        }
+
+        /// <summary>文本脚本（清单中扩展名 .bat/.cmd）：按行尾规范形校验、按 CRLF 导出。</summary>
+        private static bool IsTextScript(WafManifestEntry e)
+        {
+            string ext = System.IO.Path.GetExtension(e.RelativePath ?? string.Empty);
+            return string.Equals(ext, ".bat", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(ext, ".cmd", StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>CRLF → LF 规范化（清单哈希以 LF 规范形为准；字节级，不假设编码）。</summary>
+        private static byte[] NormalizeToLf(byte[] data)
+        {
+            if (data == null) return new byte[0];
+            var outBuf = new byte[data.Length];
+            int o = 0;
+            for (int i = 0; i < data.Length; i++)
+            {
+                if (data[i] == 0x0D && i + 1 < data.Length && data[i + 1] == 0x0A) continue; // 跳过 CR，保留 LF
+                outBuf[o++] = data[i];
+            }
+            if (o == data.Length) return data;
+            Array.Resize(ref outBuf, o);
+            return outBuf;
+        }
+
+        /// <summary>LF → CRLF（导出 .bat 用；输入须已是 LF 规范形）。</summary>
+        private static byte[] ToCrlf(byte[] lfData)
+        {
+            if (lfData == null || lfData.Length == 0) return lfData ?? new byte[0];
+            int count = 0;
+            for (int i = 0; i < lfData.Length; i++) if (lfData[i] == 0x0A) count++;
+            var outBuf = new byte[lfData.Length + count];
+            int o = 0;
+            for (int i = 0; i < lfData.Length; i++)
+            {
+                if (lfData[i] == 0x0A) { outBuf[o++] = 0x0D; }
+                outBuf[o++] = lfData[i];
+            }
+            return outBuf;
         }
 
         public static string ComputeSha256(byte[] data)

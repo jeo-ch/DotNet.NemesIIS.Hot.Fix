@@ -20,3 +20,9 @@ SHA256 校验 + 解包，安装由操作员在提权 cmd 中执行 install-iis-m
   f7d69bb45321458081cbc792e2d1d597e7b563feb21f70d898fccdab5520da3f  bin/nemesiis_waf_verify.exe
   a38e2680037d9014bf8feddecb41f44b441d7eeaf6c42b9c519c6461a3fce157  scripts/install-iis-module.bat
   49e454922b5efcfa3907ef1e0be5a522be54e54283f749dd2fbfe846b16293e3  scripts/uninstall-iis-module.bat
+
+行尾口径（2026-12-22 增补）:
+- .bat 的哈希/大小为 LF 规范形（仓库 blob 形）。导出器校验时把 CRLF 归一为 LF
+  再比对，因此 LF/CRLF 两种 checkout 形都通过；内容篡改仍然拦截。
+- 导出 .bat 一律写为 CRLF：老 cmd.exe（尤其 2008 R2）对 LF-only 批处理的
+  goto/label 解析有已知缺陷。工作区由 .gitattributes（text eol=crlf）统一为 CRLF。

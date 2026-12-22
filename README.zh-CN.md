@@ -199,7 +199,7 @@ dotnet build DotNet.NemesIIS.Hot.Fix.sln -c Release
 
 ```bash
 cd src/Tests/bin/Release/net462
-DotNet.NemesIIS.Hot.Fix.Tests.exe                   # 178 项单元/逻辑测试
+DotNet.NemesIIS.Hot.Fix.Tests.exe                   # 179 项单元/逻辑测试
 DotNet.NemesIIS.Hot.Fix.Tests.exe --smoke           # 真机只读冒烟（中文报告）
 DotNet.NemesIIS.Hot.Fix.Tests.exe --smoke --lang=en # 真机只读冒烟（英文报告）
 ```

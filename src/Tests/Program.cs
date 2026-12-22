@@ -1337,6 +1337,44 @@ namespace DotNet.NemesIIS.Hot.Fix.Tests
                 // 两阶段：校验失败发生在落盘前 → 目标目录不应被创建（第一条合法文件也不写）
                 False(Directory.Exists(target));
             });
+            Run("【WAF 导出】.bat 的 LF/CRLF 两种形均通过校验，导出统一 CRLF", () =>
+            {
+                // 清单以 LF 规范形记录（仓库 blob 形）
+                string lf = "echo hello\r\necho world\r\n".Replace("\r\n", "\n");
+                byte[] lfBytes = System.Text.Encoding.UTF8.GetBytes(lf);
+                byte[] crlfBytes = System.Text.Encoding.UTF8.GetBytes(lf.Replace("\n", "\r\n"));
+                var manifest = new[]
+                {
+                    new WafManifestEntry { RelativePath = @"scripts\x.bat", Sha256 = WafPackageExporter.ComputeSha256(lfBytes), Size = lfBytes.Length },
+                };
+
+                // CRLF 形资源（构建机 checkout 转换后的形态）→ 通过校验
+                var resCrlf = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase) { { "scripts/x.bat", crlfBytes } };
+                string t1 = Path.Combine(Path.GetTempPath(), "waf-crlf-" + Guid.NewGuid().ToString("N"));
+                var r1 = WafPackageExporter.Export(resCrlf, t1, false, manifest);
+                True(r1.Success);
+                // 导出物统一 CRLF（老 cmd.exe 兼容，尤其 2008 R2）
+                byte[] out1 = File.ReadAllBytes(Path.Combine(t1, @"scripts\x.bat"));
+                True(out1.Length == crlfBytes.Length);
+                for (int i = 0; i < out1.Length; i++) True(out1[i] == crlfBytes[i]);
+                Directory.Delete(t1, true);
+
+                // LF 形资源（仓库 blob 形）→ 同样通过
+                var resLf = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase) { { "scripts/x.bat", lfBytes } };
+                string t2 = Path.Combine(Path.GetTempPath(), "waf-lf-" + Guid.NewGuid().ToString("N"));
+                var r2 = WafPackageExporter.Export(resLf, t2, false, manifest);
+                True(r2.Success);
+                byte[] out2 = File.ReadAllBytes(Path.Combine(t2, @"scripts\x.bat"));
+                True(out2.Length == crlfBytes.Length); // 仍写出 CRLF
+                Directory.Delete(t2, true);
+
+                // 内容篡改（非行尾差异）仍然拦截
+                byte[] tampered = System.Text.Encoding.UTF8.GetBytes(lf.Replace("hello", "haxxo"));
+                var resBad = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase) { { "scripts/x.bat", tampered } };
+                string t3 = Path.Combine(Path.GetTempPath(), "waf-bad-" + Guid.NewGuid().ToString("N"));
+                False(WafPackageExporter.Export(resBad, t3, false, manifest).Success);
+                False(Directory.Exists(t3));
+            });
             Run("【WAF 导出】资源缺失 / 目录已存在 / 路径穿越条目均拒绝", () =>
             {
                 byte[] a = System.Text.Encoding.UTF8.GetBytes("x");
