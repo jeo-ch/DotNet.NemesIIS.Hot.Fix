@@ -141,21 +141,43 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
                 // "真需要安装" 与 "已安装待重启换入"（后者重复安装只会得到 0x240006/不适用）。
                 plan.KbAlreadyInstalled = f.KbState == KbInstallState.Installed;
                 plan.RebootPending = snapshot.Reboot != null && snapshot.Reboot.RebootPending;
-                if (plan.KbAlreadyInstalled)
-                {
-                    // 方案页直接可见状态，避免用户对着已装的 KB 重复走安装流程：
-                    //  - 待重启：文件待重启换入，重启复验即可；
-                    //  - 已重启仍低：部分更新/文件未换入，走卸载重装或修复功能的处置路径。
-                    string noteKey = plan.RebootPending
-                        ? "patch.note.kbInstalledPending"
-                        : "patch.note.kbInstalledStillLow";
-                    plan.Note = string.IsNullOrEmpty(plan.Note)
-                        ? L.Get(noteKey)
-                        : plan.Note + " " + L.Get(noteKey);
-                }
+                ApplyInstalledNote(plan);
                 plans.Add(plan);
             }
+
+            // CVE-2026-105519 IIS 带外补丁（已在野利用）：与 .NET 分支相互独立，
+            // 只要检测到 IIS 且画像有公开带外包就生成安装入口；已装且已达基线（完全覆盖）不生成。
+            // 放列表末尾：.NET 方案优先占据默认选中位，OOB 方案在方案页同样可选。
+            if (snapshot.Iis != null && snapshot.Iis.IisInstalled && snapshot.Os != null)
+            {
+                bool isServer = snapshot.Os.ProductName != null &&
+                    snapshot.Os.ProductName.IndexOf("server", StringComparison.OrdinalIgnoreCase) >= 0;
+                KbInstallState oobState = KbInstallState.NotChecked;
+                if (snapshot.RelatedAdvisories != null)
+                    foreach (RelatedAdvisory a in snapshot.RelatedAdvisories)
+                        if (a.CveId == "CVE-2026-105519") { oobState = a.KbState; break; }
+                PatchPlan oob = PatchCatalog.BuildIisOobPlan(snapshot.Os, isServer, oobState,
+                    snapshot.Reboot != null && snapshot.Reboot.RebootPending);
+                if (oob != null)
+                {
+                    ApplyInstalledNote(oob);
+                    plans.Add(oob);
+                }
+            }
             return plans;
+        }
+
+        /// <summary>方案"KB 已装"备注分流：待重启→重启复验；已重启仍低→卸载重装/修复功能路径。
+        /// .NET 方案与 IIS 带外方案共用。</summary>
+        private static void ApplyInstalledNote(PatchPlan plan)
+        {
+            if (!plan.KbAlreadyInstalled) return;
+            string noteKey = plan.RebootPending
+                ? "patch.note.kbInstalledPending"
+                : "patch.note.kbInstalledStillLow";
+            plan.Note = string.IsNullOrEmpty(plan.Note)
+                ? L.Get(noteKey)
+                : plan.Note + " " + L.Get(noteKey);
         }
     }
 

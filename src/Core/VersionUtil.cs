@@ -110,6 +110,7 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
                 case FrameworkBranch.Net472: return ".NET Framework 4.7.2";
                 case FrameworkBranch.Net48: return ".NET Framework 4.8";
                 case FrameworkBranch.Net481: return ".NET Framework 4.8.1";
+                case FrameworkBranch.IisOutOfBand: return L.Get("branch.iisOob");
                 default: return branch.ToString();
             }
         }

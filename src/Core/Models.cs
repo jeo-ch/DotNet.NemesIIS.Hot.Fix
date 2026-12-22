@@ -25,7 +25,13 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
         Net471,
         Net472,
         Net48,
-        Net481
+        Net481,
+        /// <summary>
+        /// 非 .NET 分支的伪条目：CVE-2026-105519 IIS 带外更新（已在野利用）。
+        /// 只用于修复方案列表（FixPlanBuilder 生成、修复入口安装），
+        /// FrameworkDetector 永远不会产出它；基线/KB 来自 RelatedAdvisories 的带外映射。
+        /// </summary>
+        IisOutOfBand
     }
 
     /// <summary>操作系统画像，用于匹配 3.5/4.8.1 的不同阈值与 KB。</summary>

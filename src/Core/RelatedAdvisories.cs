@@ -161,7 +161,7 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
         /// 24H2 仅企业版/教育版）、KB5143578（Win11 26H1）。其余条目来自多家安全媒体的一致整理。
         /// 2026-12-17 交叉核验：与两篇独立公开分析（含微软客户指南转载）的 KB 表逐项一致。
         /// </summary>
-        private static string OobKbFor(OsProfile profile, bool isServer)
+        internal static string OobKbFor(OsProfile profile, bool isServer)
         {
             switch (profile)
             {
@@ -259,7 +259,7 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
         /// 已对照两篇独立公开分析核实）。Win11 24H2/25H2 共用画像按 build 前缀拆分
         /// （26100=24H2，26200=25H2）。返回 null = 无公开带外包（停服/未知画像）。
         /// </summary>
-        private static string IisOobBaseline(OsProfile profile, bool isServer, int osBuild)
+        internal static string IisOobBaseline(OsProfile profile, bool isServer, int osBuild)
         {
             switch (profile)
             {

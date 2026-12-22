@@ -106,6 +106,42 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
         }
 
         /// <summary>
+        /// CVE-2026-105519（IIS 访问限制绕过，2026-12-10 带外更新，已在野利用）的修复方案。
+        /// 与 .NET 分支方案相互独立：只要检测到 IIS 且画像有公开带外包就生成；
+        /// "已装且 build 已达修复基线"（完全覆盖）时不生成（无动作可做）。
+        /// 停服/未知画像无带外包 → null（关联提示节仍给缓解路线）。
+        /// </summary>
+        public static PatchPlan BuildIisOobPlan(OsInfo os, bool isServer, KbInstallState kbState, bool rebootPending)
+        {
+            if (os == null) return null;
+            string kb = RelatedAdvisories.OobKbFor(os.Profile, isServer);
+            if (string.IsNullOrEmpty(kb)) return null;
+
+            // 已装 + 已达基线 = 完全覆盖，不生成方案（避免对着已覆盖的机器重复走安装）。
+            if (kbState == KbInstallState.Installed &&
+                RelatedAdvisories.EvaluateOobBaseline(os.Profile, isServer, os.CurrentBuild, os.Ubr)
+                    == RelatedAdvisories.OobBaselineStatus.Covered)
+                return null;
+
+            var plan = new PatchPlan();
+            plan.Branch = FrameworkBranch.IisOutOfBand;
+            plan.DisplayName = VersionUtil.DisplayName(FrameworkBranch.IisOutOfBand);
+            plan.RequiredVersion = RelatedAdvisories.IisOobBaseline(os.Profile, isServer, os.CurrentBuild);
+            plan.CurrentVersion = os.CurrentBuild > 0 ? os.CurrentBuild + "." + os.Ubr : null;
+            plan.OsProfileName = OsDetector.ProfileName(os.Profile);
+            plan.OfficialPageUrl = "https://msrc.microsoft.com/update-guide/vulnerability/CVE-2026-105519";
+            plan.KbNumber = kb;
+            plan.CatalogSearchUrl = CatalogSearchRoot + Uri.EscapeDataString("KB" + kb);
+            plan.SuggestedFileName = "KB" + kb + ".msu";
+            plan.PackageKind = PackageKind.Ms;
+            plan.RequiresRestart = true;
+            plan.KbAlreadyInstalled = kbState == KbInstallState.Installed;
+            plan.RebootPending = rebootPending;
+            plan.Note = L.Get("patch.note.iisOob");
+            return plan;
+        }
+
+        /// <summary>
         /// 根据 OS 画像 + 分支构造修复方案。这是工具"动态给下载包"的核心。
         /// </summary>
         public static PatchPlan BuildPlan(OsProfile profile, FrameworkBranch branch, string currentVersion)
@@ -222,6 +258,10 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
                 if (p == OsProfile.Unknown) continue;
                 foreach (FrameworkBranch b in branches)
                 {
+                    // IisOutOfBand 是修复方案的伪分支（IIS 带外补丁，非 .NET 分支）：
+                    // 其基线来自 RelatedAdvisories.IisOobBaseline，由 OOB 专项测试校验，
+                    // 不属于 .NET 矩阵。
+                    if (b == FrameworkBranch.IisOutOfBand) continue;
                     string required = GetRequiredVersion(p, b);
                     if (string.IsNullOrEmpty(required))
                     {

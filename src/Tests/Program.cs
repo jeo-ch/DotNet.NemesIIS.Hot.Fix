@@ -819,9 +819,11 @@ namespace DotNet.NemesIIS.Hot.Fix.Tests
             Run("方案生成含正确KB", () =>
             {
                 var plans = FixPlanBuilder.Build(snap);
-                Equal(1, plans.Count);
+                Equal(2, plans.Count); // .NET 4.8 方案 + IIS 带外方案（列表末尾）
                 Equal("5137288", plans[0].KbNumber); // Win10 22H2 4.8
                 Equal("4.8.4813.0", plans[0].RequiredVersion);
+                Equal(FrameworkBranch.IisOutOfBand, plans[1].Branch);
+                Equal("5143583", plans[1].KbNumber); // Win10 22H2 带外
             });
             Run("报告包含关键结论", () =>
             {
@@ -846,12 +848,15 @@ namespace DotNet.NemesIIS.Hot.Fix.Tests
                 False(report2.Contains(L.Get("report.safe")));
                 True(report2.Contains(L.Get("report.unknownBranches")));
             });
-            Run("安全快照不生成方案", () =>
+            Run("安全快照不生成 .NET 方案，但 IIS 带外方案仍提供（build 低于带外基线）", () =>
             {
                 var files2 = new FakeFileInspector();
                 files2.AddFile(fv40, "4.8.4813.0");
                 var snap2 = new ScanService(reg, netfx, files2, new FakeIisInspector(), _win).Scan();
-                Equal(0, FixPlanBuilder.Build(snap2).Count);
+                var plans2 = FixPlanBuilder.Build(snap2);
+                Equal(1, plans2.Count);
+                Equal(FrameworkBranch.IisOutOfBand, plans2[0].Branch);
+                Equal("5143583", plans2[0].KbNumber);
             });
             Run("报告含交叉核对路径行与 KB 核对行", () =>
             {
@@ -1705,7 +1710,7 @@ namespace DotNet.NemesIIS.Hot.Fix.Tests
                 var snap = new ScanService(Win10_22H2Reg(), NetFx48Reg(), Files48("4.8.4161.0"),
                     new FakeIisInspector(), _win, reboot, checker, null).Scan();
                 var plans = FixPlanBuilder.Build(snap);
-                Equal(1, plans.Count);
+                Equal(2, plans.Count); // .NET 方案 + IIS 带外方案
                 True(plans[0].KbAlreadyInstalled);
                 True(plans[0].RebootPending);
                 True(plans[0].Note.Contains(L.Get("patch.note.kbInstalledPending")), plans[0].Note);
@@ -1720,6 +1725,47 @@ namespace DotNet.NemesIIS.Hot.Fix.Tests
                 True(plans[0].KbAlreadyInstalled);
                 False(plans[0].RebootPending);
                 True(plans[0].Note.Contains(L.Get("patch.note.kbInstalledStillLow")), plans[0].Note);
+            });
+            Run("【OOB】带外方案矩阵：有包→生成；停服→null；已装且已达基线→null；已装未达基线→带保护", () =>
+            {
+                var srv = new OsInfo { ProductName = "Microsoft Windows Server 2022 Standard",
+                    CurrentBuild = 20348, Ubr = 6000, Profile = OsProfile.Server2022 };
+                var p = PatchCatalog.BuildIisOobPlan(srv, true, KbInstallState.NotFound, false);
+                NotNull(p);
+                Equal(FrameworkBranch.IisOutOfBand, p.Branch);
+                Equal("5143584", p.KbNumber);
+                Equal("20348.6019", p.RequiredVersion);
+                True(p.RequiresRestart);
+                True(p.CatalogSearchUrl.Contains("KB5143584"));
+                True(p.Note.Contains(L.Get("patch.note.iisOob")));
+
+                var eol = new OsInfo { ProductName = "Windows Server 2012 R2 Datacenter",
+                    CurrentBuild = 9600, Profile = OsProfile.LegacyUnsupported };
+                IsNull(PatchCatalog.BuildIisOobPlan(eol, true, KbInstallState.NotFound, false));
+
+                var covered = new OsInfo { ProductName = "Microsoft Windows Server 2022 Standard",
+                    CurrentBuild = 20348, Ubr = 6019, Profile = OsProfile.Server2022 };
+                IsNull(PatchCatalog.BuildIisOobPlan(covered, true, KbInstallState.Installed, false));
+
+                var below = new OsInfo { ProductName = "Microsoft Windows Server 2022 Standard",
+                    CurrentBuild = 20348, Ubr = 6000, Profile = OsProfile.Server2022 };
+                var p2 = PatchCatalog.BuildIisOobPlan(below, true, KbInstallState.Installed, true);
+                NotNull(p2);
+                True(p2.KbAlreadyInstalled);
+                True(p2.RebootPending);
+                // 备注分流（kbInstalledPending/StillLow 拼接）是 FixPlanBuilder.ApplyInstalledNote
+                // 的职责，由端到端测试覆盖；此处只验基础备注。
+                True(p2.Note.Contains(L.Get("patch.note.iisOob")));
+            });
+            Run("【OOB】.NET 安全 + IIS 已装 → 方案列表只有 IIS 带外方案", () =>
+            {
+                var snap = new ScanService(Win10_22H2Reg(), NetFx48Reg(), Files48("4.8.4813.0"),
+                    new FakeIisInspector(), _win, null, null, null).Scan();
+                False(snap.HasVulnerability);
+                var plans = FixPlanBuilder.Build(snap);
+                Equal(1, plans.Count);
+                Equal(FrameworkBranch.IisOutOfBand, plans[0].Branch);
+                Equal("5143583", plans[0].KbNumber); // Win10 22H2 客户端带外
             });
             Run("报告结论：受影响+KB已装+待重启→提示重启复验", () =>
             {
