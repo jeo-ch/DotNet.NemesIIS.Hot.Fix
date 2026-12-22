@@ -53,6 +53,9 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
         bool KeyExists(string keyPath);
         /// <summary>注册表键下的值是否存在。</summary>
         bool ValueExists(string keyPath, string valueName);
+        /// <summary>读取 MULTI_SZ 类值（如 PendingFileRenameOperations 的条目数组）。
+        /// 读取失败/不是多字符串值时返回 null，调用方优雅降级。</summary>
+        string[] ReadValueStrings(string keyPath, string valueName);
         /// <summary>注册表键的最后写入时间（UTC）。不可得（平台不支持/无权限）时返回 null，
         /// 调用方必须按保守语义处理（当作时间未知）。</summary>
         DateTime? KeyLastWriteTimeUtc(string keyPath);

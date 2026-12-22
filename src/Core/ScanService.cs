@@ -162,6 +162,12 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
     /// <summary>检测报告生成（纯文本，供 UI 展示/导出）。</summary>
     public static class ReportGenerator
     {
+        /// <summary>PFR 判定明细的时间戳格式（不可得显示"-"）。</summary>
+        private static string FmtUtc(DateTime? v)
+        {
+            return v.HasValue ? v.Value.ToString("yyyy-MM-dd HH:mm") + "Z" : "-";
+        }
+
         public static string Generate(ScanSnapshot snapshot)
         {
             var sb = new StringBuilder();
@@ -197,6 +203,18 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
                 {
                     sb.AppendLine(L.Format("report.reboot.pfrStale",
                         snapshot.Reboot.PfrKeyLastWriteUtc.Value, snapshot.Reboot.BootTimeUtc.Value));
+                }
+                // PFR 判定透明度：计入待重启时也输出判定依据（时间戳 + 原因 + 条目样本），
+                // 现场可自证"为什么重启后仍提示"——残留/新写入/探针失败一目了然。
+                if (snapshot.Reboot.PfrPresent && !snapshot.Reboot.PfrStale)
+                {
+                    string reasonKey = "reboot.reason." +
+                        (snapshot.Reboot.PfrReason ?? "writtenAfterBoot");
+                    sb.AppendLine(L.Format("report.reboot.pfrDetail", L.Get(reasonKey),
+                        FmtUtc(snapshot.Reboot.PfrKeyLastWriteUtc), FmtUtc(snapshot.Reboot.BootTimeUtc)));
+                    if (snapshot.Reboot.PfrEntries.Count > 0)
+                        sb.AppendLine(L.Format("report.reboot.pfrEntries",
+                            string.Join(" | ", snapshot.Reboot.PfrEntries.ToArray())));
                 }
             }
             sb.AppendLine();

@@ -55,10 +55,21 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
                 if (_reader.ValueExists(SessionManagerKey, PendingFileRenameValue))
                 {
                     info.PfrPresent = true;
+                    // 条目样本（最多 5 条）：现场可直观看到待替换的是哪些文件，
+                    // 与 .NET 路径无关的条目即是残留/第三方安装程序遗留的直接证据。
+                    try
+                    {
+                        string[] entries = _reader.ReadValueStrings(SessionManagerKey, PendingFileRenameValue);
+                        if (entries != null)
+                            for (int i = 0; i < entries.Length && i < 5; i++)
+                                if (!string.IsNullOrEmpty(entries[i]))
+                                    info.PfrEntries.Add(entries[i]);
+                    }
+                    catch (Exception) { }
                     // PFR 跨重启残留是已知现象（重命名失败/第三方安装程序遗留）。
                     // 用"键最后写入时间 vs 本次开机时间"区分残留与本次会话内的
                     // 新写入：残留不计入待重启信号（报告输出说明）；时间不可得
-                    // 或写入不早于开机 → 保守计入。
+                    // 或写入不早于开机 → 保守计入。判定原因随报告输出（透明度）。
                     DateTime? keyWrite = null;
                     try { keyWrite = _reader.KeyLastWriteTimeUtc(SessionManagerKey); }
                     catch (Exception) { }
@@ -70,7 +81,16 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
                     info.PfrStale = keyWrite.HasValue && boot.HasValue &&
                         RebootPendingPolicy.IsStaleRename(keyWrite.Value, boot.Value);
                     if (!info.PfrStale)
+                    {
                         info.Signals.Add(L.Get("reboot.signal.pfro"));
+                        info.PfrReason = (!keyWrite.HasValue || !boot.HasValue)
+                            ? "probeUnavailable"   // 探针失败/权限不足 → 保守口径
+                            : "writtenAfterBoot";  // 写入不早于开机（含裕量内）→ 按口径计入
+                    }
+                    else
+                    {
+                        info.PfrReason = "stale";
+                    }
                 }
             }
             catch (Exception) { }

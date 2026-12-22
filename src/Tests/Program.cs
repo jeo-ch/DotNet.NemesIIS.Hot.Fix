@@ -964,6 +964,7 @@ namespace DotNet.NemesIIS.Hot.Fix.Tests
                 False(info.RebootPending);
                 True(info.PfrPresent);
                 True(info.PfrStale);
+                Equal("stale", info.PfrReason);
                 Equal(0, info.Signals.Count);
             });
             Run("【现场】仅 PFR 且键写入不早于开机→仍计待重启", () =>
@@ -975,6 +976,7 @@ namespace DotNet.NemesIIS.Hot.Fix.Tests
                 var info = new RebootDetector(r, () => boot).Detect();
                 True(info.RebootPending);
                 False(info.PfrStale);
+                Equal("writtenAfterBoot", info.PfrReason);
             });
             Run("【保守】仅 PFR 但时间不可得（探针失败/无开机时间）→仍计待重启", () =>
             {
@@ -983,10 +985,35 @@ namespace DotNet.NemesIIS.Hot.Fix.Tests
                 var noBoot = new RebootDetector(r).Detect();
                 True(noBoot.RebootPending);
                 False(noBoot.PfrStale);
+                Equal("probeUnavailable", noBoot.PfrReason);
                 r.KeyLastWrites[SessionManagerKey] = DateTime.UtcNow.AddDays(-1);
                 var noBootTime = new RebootDetector(r, () => null).Detect();
                 True(noBootTime.RebootPending);
                 False(noBootTime.PfrStale);
+                Equal("probeUnavailable", noBootTime.PfrReason);
+            });
+            Run("【透明度】PFR 计入待重启时报告输出判定明细与条目样本", () =>
+            {
+                var r = new FakeRebootSignalReader();
+                r.KeyValues.Add(SessionManagerKey + "|PendingFileRenameOperations");
+                DateTime boot = new DateTime(2026, 12, 22, 7, 0, 0, DateTimeKind.Utc);
+                r.KeyLastWrites[SessionManagerKey] = boot.AddHours(1);
+                r.MultiStrings[SessionManagerKey + "|PendingFileRenameOperations"] = new[]
+                {
+                    @"C:\Windows\System32\someagent.dll",
+                    @"C:\Windows\System32\someagent.exe",
+                };
+                var snap = new ScanService(Win10_22H2Reg(), NetFx48Reg(), Files48("4.8.4813.0"),
+                    new FakeIisInspector(), _win, r, null, null, null, null, () => boot).Scan();
+                True(snap.Reboot.RebootPending);
+                Equal("writtenAfterBoot", snap.Reboot.PfrReason);
+                Equal(2, snap.Reboot.PfrEntries.Count);
+                string report = ReportGenerator.Generate(snap);
+                // 报告行是 L.Format 成品：按同参数重建期望（含 {0} 的模板不能直接 Contains）
+                string expectDetail = L.Format("report.reboot.pfrDetail",
+                    L.Get("reboot.reason.writtenAfterBoot"), "2026-12-22 08:00Z", "2026-12-22 07:00Z");
+                True(report.Contains(expectDetail));
+                True(report.Contains("someagent.dll"));
             });
             Run("【权威优先】CBS 命中 + PFR 残留→仍判待重启", () =>
             {

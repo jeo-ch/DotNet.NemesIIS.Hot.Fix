@@ -317,10 +317,15 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
         public DateTime? PfrKeyLastWriteUtc { get; set; }
         /// <summary>系统本次开机时间（UTC；不可得为 null）。</summary>
         public DateTime? BootTimeUtc { get; set; }
+        /// <summary>PFR 判定原因（无 PFR 时为 null）：stale / writtenAfterBoot / probeUnavailable。</summary>
+        public string PfrReason { get; set; }
+        /// <summary>PFR 条目样本（最多前 5 条；读取失败为空表）。</summary>
+        public List<string> PfrEntries { get; set; }
 
         public RebootInfo()
         {
             Signals = new List<string>();
+            PfrEntries = new List<string>();
         }
     }
 

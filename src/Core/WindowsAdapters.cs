@@ -313,6 +313,21 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
         private const int KEY_READ = 0x20019;
         private const int KEY_BASIC_INFORMATION = 0;
 
+        public string[] ReadValueStrings(string keyPath, string valueName)
+        {
+            try
+            {
+                using (var key = Registry.LocalMachine.OpenSubKey(WindowsOsRegistryReader.NormalizePath(keyPath)))
+                {
+                    if (key == null) return null;
+                    return key.GetValue(valueName) as string[];
+                }
+            }
+            catch (SecurityException) { return null; }
+            catch (UnauthorizedAccessException) { return null; }
+            catch (Exception) { return null; }
+        }
+
         [System.Runtime.InteropServices.DllImport("advapi32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
         private static extern int RegOpenKeyEx(IntPtr hKey, string subKey, int options, int samDesired, out IntPtr phkResult);
         [System.Runtime.InteropServices.DllImport("advapi32.dll")]

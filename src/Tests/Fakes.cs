@@ -150,6 +150,8 @@ namespace DotNet.NemesIIS.Hot.Fix.Tests
         public HashSet<string> KeyValues = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         // 键最后写入时间（UTC）；未登记的键返回 null（模拟探针不可得）。
         public Dictionary<string, DateTime> KeyLastWrites = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+        // MULTI_SZ 值（"keyPath|valueName" → 条目数组）。
+        public Dictionary<string, string[]> MultiStrings = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
 
         public bool KeyExists(string key) { return Keys.Contains(key); }
         public bool ValueExists(string key, string value) { return KeyValues.Contains(key + "|" + value); }
@@ -157,6 +159,11 @@ namespace DotNet.NemesIIS.Hot.Fix.Tests
         {
             DateTime v;
             return KeyLastWrites.TryGetValue(key, out v) ? (DateTime?)v : null;
+        }
+        public string[] ReadValueStrings(string key, string value)
+        {
+            string[] v;
+            return MultiStrings.TryGetValue(key + "|" + value, out v) ? v : null;
         }
     }
 
