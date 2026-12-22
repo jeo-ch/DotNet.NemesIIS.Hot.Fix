@@ -1357,6 +1357,27 @@ namespace DotNet.NemesIIS.Hot.Fix.Tests
                     new[] { @"C:\pf-other" }).Inspect();
                 False(none.Installed);
             });
+            Run("【停服结论】受影响 + 停服画像→缓解/升级措辞，不要求安装更新", () =>
+            {
+                // 现场案例（2008 R2/2012 R2）：分支备注"无官方补丁"而总体结论却要求"安装更新"——矛盾指令
+                var reg = new FakeOsRegistry();
+                reg.Values["ProductName"] = "Windows Server 2012 R2 Datacenter";
+                reg.Values["CurrentBuild"] = 9600;
+                var snap = new ScanService(reg, NetFx48Reg(), Files48("4.7.3062.0"),
+                    new FakeIisInspector(), _win, null, null, null).Scan();
+                True(snap.HasVulnerability);
+                Equal(OsProfile.LegacyUnsupported, snap.Os.Profile);
+                string report = ReportGenerator.Generate(snap);
+                True(report.Contains(L.Get("report.vulnerableEol")));
+                False(report.Contains(L.Get("report.vulnerable")));
+                // 对照组：受支持画像的受影响分支仍用原措辞（要求安装更新）
+                var snap2 = new ScanService(Win10_22H2Reg(), NetFx48Reg(), Files48("4.7.3062.0"),
+                    new FakeIisInspector(), _win, null, null, null).Scan();
+                True(snap2.HasVulnerability);
+                string report2 = ReportGenerator.Generate(snap2);
+                True(report2.Contains(L.Get("report.vulnerable")));
+                False(report2.Contains(L.Get("report.vulnerableEol")));
+            });
             Run("【WAF】端到端：缓解层状态进入报告", () =>
             {
                 var reader = new FakeFileTextReader();

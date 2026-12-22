@@ -299,7 +299,14 @@ namespace DotNet.NemesIIS.Hot.Fix.Core
             // 只有全部 Safe/NotInstalled 才允许输出"安全"。
             // 原实现把"全部无法判定（如文件版本读取失败）"误写成"安全"，误导管理员。
             if (snapshot.HasVulnerability)
-                sb.AppendLine(L.Get("report.vulnerable"));
+            {
+                // 停服画像专用结论：无补丁可装时，"尽快安装更新"是矛盾指令
+                // （现场案例：2008 R2/2012 R2 报告分支备注写着"无官方补丁"，
+                // 总体结论却要求安装更新）。改为缓解 + 升级 OS 的明确路线。
+                sb.AppendLine(PatchCatalog.IsOutOfSupport(snapshot.Os.Profile)
+                    ? L.Get("report.vulnerableEol")
+                    : L.Get("report.vulnerable"));
+            }
             else if (HasUnknownBranch(snapshot))
                 sb.AppendLine(L.Get("report.unknownBranches"));
             else
